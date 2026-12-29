@@ -15,7 +15,7 @@ export function ModelsPage({ tick }: { tick: number }) {
   }, [tick]);
   return (
     <>
-      <div className="page-head"><div><div className="lead">网关当前对外提供的全部模型。搜索、筛选并复制模型名称，或者点击「测试」直接打开对话测试。</div></div></div>
+      <div className="page-head"><div><div className="lead">网关当前对外提供的全部模型。搜索、筛选并复制模型名称；点击「测试」检查连通性和延迟，点击「对话测试」进入完整聊天页。</div></div></div>
       {error ? <div className="card load-error"><strong>模型列表加载失败</strong><span>{error}</span></div>
         : !data ? <div className="skeleton" style={{ height: 520, borderRadius: 18 }} />
           : <ModelDirectory data={data} />}

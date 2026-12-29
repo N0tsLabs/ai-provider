@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
+import { api } from '../api';
 import { Icon } from '../icons';
 import { SelectField } from './SelectField';
 import { CopyButton } from './CopyButton';
-import { fmtInt, fmtTokens, providerPalette } from '../utils';
+import { fmtDuration, fmtInt, fmtTokens, providerPalette } from '../utils';
 
 function SourceTag({ source, rank, primary }: { source: any; rank: number; primary: boolean }) {
   const [a, b, text] = providerPalette(source.providerId);
@@ -25,6 +26,8 @@ export function ModelDirectory({ data }: { data: any }) {
   const models: any[] = data?.models || [];
   const [query, setQuery] = useState('');
   const [providerFilter, setProviderFilter] = useState('');
+  const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
+  const [testResults, setTestResults] = useState<Record<string, any>>({});
   const providerOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const m of models) for (const s of m.sources || []) map.set(s.providerId, s.providerName || s.providerId);
@@ -43,6 +46,18 @@ export function ModelDirectory({ data }: { data: any }) {
   function testModel(id: string) {
     localStorage.setItem('ai_gateway_playground_model', id);
     location.hash = 'playground';
+  }
+  async function quickTest(id: string) {
+    if (testingIds.has(id)) return;
+    setTestingIds((prev) => new Set(prev).add(id));
+    try {
+      const result = await api('/admin/api/models/test', { method: 'POST', body: { model: id } });
+      setTestResults((prev) => ({ ...prev, [id]: result }));
+    } catch (error) {
+      setTestResults((prev) => ({ ...prev, [id]: { ok: false, latencyMs: 0, error: (error as Error).message || '测试失败' } }));
+    } finally {
+      setTestingIds((prev) => { const next = new Set(prev); next.delete(id); return next; });
+    }
   }
   return (
     <section className="card model-directory-card" id="modelDirectory">
@@ -79,7 +94,8 @@ export function ModelDirectory({ data }: { data: any }) {
                   <div className="model-dir-id-line">
                     <code className="model-dir-id">{m.id}</code>
                     <CopyButton value={m.id} label={`模型名称 ${m.id}`} className="model-id-copy" />
-                    <button type="button" className="btn btn-sm model-test-btn" onClick={() => testModel(m.id)} title={`在对话测试中使用 ${m.id}`}><Icon name="chat" size={12} />测试</button>
+                    <button type="button" className="btn btn-sm model-test-btn" disabled={testingIds.has(m.id)} onClick={() => void quickTest(m.id)} title="用最小请求检查模型是否连通并测量延迟，只消耗极少 token"><Icon name="latency" size={12} />{testingIds.has(m.id) ? '测试中…' : '测试'}</button>
+                    <button type="button" className="btn btn-sm model-chat-btn" onClick={() => testModel(m.id)} title={`在对话测试中使用 ${m.id}`}><Icon name="chat" size={12} />对话测试</button>
                     {m.isAlias && <span className="badge violet" title={`别名 → ${m.aliasTarget}`}>别名 → {m.aliasTarget}</span>}
                     {m.isProviderQualified && <span className="badge info">固定服务商</span>}
                     {m.conflict && <span className="badge warn dot">重名 · 按优先级</span>}
@@ -91,6 +107,11 @@ export function ModelDirectory({ data }: { data: any }) {
                     {m.contextWindow && <span>{fmtTokens(m.contextWindow)} 上下文</span>}
                     {m.sources?.length > 1 && <span>{fmtInt(m.sources.length)} 个候选服务商</span>}
                   </div>
+                  {testResults[m.id] && <div className={`model-test-result ${testResults[m.id].ok ? 'ok' : 'fail'}`} role="status">
+                    {testResults[m.id].ok
+                      ? `连通 · ${fmtDuration(testResults[m.id].latencyMs)}${testResults[m.id].providerName ? ` · ${testResults[m.id].providerName}` : ''}`
+                      : `不通 · ${testResults[m.id].statusCode ? `HTTP ${testResults[m.id].statusCode} · ` : ''}${testResults[m.id].latencyMs ? `${fmtDuration(testResults[m.id].latencyMs)} · ` : ''}${testResults[m.id].error || '请求失败'}`}
+                  </div>}
                 </div>
                 <div className="model-dir-sources" aria-label="模型来源与路由优先级">
                   {(m.sources || []).map((s: any, i: number) => (

@@ -146,7 +146,7 @@ export function ChatPage() {
           <Combobox id="chatModelSelect" value={model} onChange={setModel} options={options} placeholder={loadingModels ? '正在读取可用模型…' : models.length ? '搜索或选择任意已启用模型…' : '还没有可用模型'} loading={loadingModels} />
         </div>
         <div className="chat-toolbar-meta">
-          <button type="button" className="btn btn-sm" onClick={() => { location.hash = 'models'; }}>← 模型列表</button>
+          {location.hash === '#playground' && <button type="button" className="btn btn-sm" onClick={() => { location.hash = 'models'; }}>← 模型列表</button>}
           {modelsError ? <span className="badge danger dot">{modelsError}</span> : models.length === 0 && !loadingModels ? <span className="badge warn dot">尚未配置可用模型</span> : <span className="badge success dot">{loadingModels ? '读取模型…' : `${models.length} 个可用模型`}</span>}
           <span className="chat-hint">请求走真实网关入口并计入日志</span>
           <button type="button" className="btn btn-sm" disabled={messages.length === 0 && !input} onClick={clearChat}><Icon name="trash" size={14} />清空对话</button>

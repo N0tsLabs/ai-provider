@@ -33,6 +33,7 @@ const META: Record<Route, { title: string; eyebrow: string }> = {
 const NAV: Array<{ route: Route; label: string; icon: IconName }> = [
   { route: 'overview', label: '总览', icon: 'requests' },
   { route: 'models', label: '模型列表', icon: 'model' },
+  { route: 'playground', label: '对话测试', icon: 'chat' },
   { route: 'config', label: '服务商', icon: 'shield' },
   { route: 'analytics', label: '用量分析', icon: 'trend' },
   { route: 'logs', label: '请求日志', icon: 'github' },

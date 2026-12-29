@@ -8,6 +8,7 @@ import type { GatewayDatabase, StatsRow } from '../storage/database.js';
 import { probeUpstreamModels, type ProbeInput } from '../providers/probe.js';
 import { AdminAuth, AdminAuthError, ADMIN_PASSWORD_MIN_LENGTH, type AdminAuthState } from './auth.js';
 import { ClientKeyStore, ClientKeyError, CLIENT_KEY_MIN_LENGTH, CLIENT_KEY_MAX_LENGTH } from './clientKeys.js';
+import { testModelConnectivity } from './modelTest.js';
 
 export interface AdminDeps {
   configManager: ConfigManager;
@@ -364,6 +365,21 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
       conflictCount: models.filter((m) => m.conflict).length,
       generatedAt: new Date().toISOString(),
     };
+  });
+
+  app.post('/admin/api/models/test', async (request, reply) => {
+    const body = request.body as { model?: unknown } | undefined;
+    const model = typeof body?.model === 'string' ? body.model.trim() : '';
+    if (!model) {
+      reply.code(400).send(adminError(400, '请求体必须包含模型名称 model。', 'invalid_model_test'));
+      return;
+    }
+    const result = await testModelConnectivity(getRouter(), model);
+    if (result.providerId === null && result.statusCode === 404) {
+      reply.code(404).send({ ...result, error: { message: result.error, code: 'model_not_found', type: 'invalid_request_error' } });
+      return;
+    }
+    return result;
   });
 
   app.get('/admin/api/catalog', async () => {

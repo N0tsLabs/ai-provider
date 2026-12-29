@@ -45,6 +45,7 @@ beforeAll(async () => {
     '      api_key: "up-openai-secret"',
     '    enabled_models:',
     '      - gpt-mock',
+    '      - gpt-error-400',
     '    priority: 100',
     '    overrides:',
     '      protocol: openai',
@@ -127,8 +128,30 @@ describe('editable gateway API key and unrestricted provider-dedicated models', 
     expect((await json('/v1/chat/completions', { headers: auth, body: { model: 'gpt-alt', messages: [{ role: 'user', content: 'not in unified' }] } })).status).toBe(404);
     const providers = await json('/admin/api/providers', { headers: ADMIN });
     const openai = providers.body.providers.find((p: any) => p.id === 'openai');
-    expect(openai.enabledModels).toEqual(['gpt-mock']);
+    expect(openai.enabledModels).toEqual(['gpt-mock', 'gpt-error-400']);
     expect(openai.modelsAvailable).toBeGreaterThanOrEqual(4);
     expect(openai.availableModels).toEqual(expect.arrayContaining(['gpt-alt', 'gpt-error-429']));
+  });
+
+  it('tests one model with a minimal ping request and returns latency or an upstream error instead of full chat content', async () => {
+    const ok = await json('/admin/api/models/test', { headers: ADMIN, body: { model: 'gpt-mock' } });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ ok: true, model: 'gpt-mock', providerId: 'openai', providerName: 'OpenAI Mock', statusCode: 200, error: null });
+    expect(ok.body.latencyMs).toBeGreaterThanOrEqual(0);
+    expect(ok.body).not.toHaveProperty('content');
+    const lastCall = world.calls.at(-1)!;
+    expect(lastCall.method).toBe('POST');
+    expect(lastCall.url).toBe('/v1/chat/completions');
+    expect(lastCall.body.max_completion_tokens).toBe(16);
+    expect(lastCall.body.stream).toBe(false);
+    expect(lastCall.body.messages).toEqual([{ role: 'user', content: 'ping' }]);
+    expect(lastCall.body).not.toHaveProperty('tools');
+    const failed = await json('/admin/api/models/test', { headers: ADMIN, body: { model: 'gpt-error-400' } });
+    expect(failed.status).toBe(200);
+    expect(failed.body).toMatchObject({ ok: false, providerId: 'openai', statusCode: 400 });
+    expect(typeof failed.body.error).toBe('string');
+    const missing = await json('/admin/api/models/test', { headers: ADMIN, body: { model: 'not-enabled-or-missing' } });
+    expect(missing.status).toBe(404);
+    expect((await json('/admin/api/models/test', { body: { model: 'gpt-mock' } })).status).toBe(401);
   });
 });

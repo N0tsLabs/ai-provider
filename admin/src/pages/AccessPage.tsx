@@ -16,7 +16,7 @@ export function AccessPage({ tick, onOverview }: { tick: number; onOverview: (o:
   }, [tick]);
   return (
     <>
-      <div className="page-head"><div><div className="lead">只需复制下面的接口地址和网关 API Key，填进对应的客户端即可。服务商相关配置在「服务商」页面完成。</div></div></div>
+      <div className="page-head"><div><div className="lead">这里集中展示接口地址、网关 API Key 和各服务商专属接口。服务商配置请到「服务商」页面。</div></div></div>
       {error ? <div className="card load-error"><strong>接入地址加载失败</strong><span>{error}</span></div>
         : !data ? <div className="skeleton" style={{ height: 260, borderRadius: 18 }} />
           : <AccessEssentials clientKeys={data.keys} onKeysChange={(keys) => setData((prev: any) => ({ ...prev, keys }))} providers={data.providers} />}
