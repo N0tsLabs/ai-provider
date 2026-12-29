@@ -27,7 +27,7 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
   const [protocol, setProtocol] = useState<string>(initial?.custom ? initial.protocol || 'openai' : 'openai');
   const [apiKey, setApiKey] = useState('');
   const [priority, setPriority] = useState(String(initial?.priority ?? 100));
-  const [tested, setTested] = useState<TestedModel[] | null>(initial?.custom && Array.isArray(initial.models) ? initial.models.map((m: any) => ({ id: typeof m === 'string' ? m : m.name, name: typeof m === 'object' ? m.display_name || m.name : m })) : null);
+  const [tested, setTested] = useState<TestedModel[] | null>(initial?.custom && Array.isArray(initial.models) && initial.models.length > 0 ? initial.models.map((m: any) => ({ id: typeof m === 'string' ? m : m.name, name: typeof m === 'object' ? m.display_name || m.name : m })) : null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set(initial?.custom && Array.isArray(initial.models) ? initial.models.map((m: any) => typeof m === 'string' ? m : m.name) : []));
   const [modelSearch, setModelSearch] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
@@ -48,6 +48,7 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
   const allVisibleSelected = visibleIds.length > 0 && visibleSelectedCount === visibleIds.length;
   const allGroupsCollapsed = modelGroups.length > 0 && modelGroups.every((group) => collapsedGroups.has(group.key));
   const anyGroupCollapsed = modelGroups.some((group) => collapsedGroups.has(group.key));
+  const canSaveModels = isEdit ? (tested === null || (tested.length > 0 && selected.size > 0)) : (tested !== null && tested.length > 0 && selected.size > 0);
   const updateVisible = (select: boolean) => setSelected((previous) => updateVisibleSelection(previous, visibleIds, select));
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !testing && !saving) onClose(); };
@@ -92,11 +93,12 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
   function buildProvider(): any {
     if (!targetId) throw new Error(mode === 'known' ? '请选择一个服务商' : '请填写自定义服务商名称');
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(targetId)) throw new Error('自定义服务商名称只能使用字母、数字、点、下划线和连字符，且以字母或数字开头');
-    if (!tested || tested.length === 0) throw new Error('请先点击“测试并获取模型”，确认连接成功后再添加');
+    if (!isEdit && tested === null) throw new Error('请先点击“测试并获取模型”，确认连接成功后再添加');
+    if (tested !== null && tested.length === 0) throw new Error('未获取到可配置的模型，请重新测试或取消后保留原有模型');
     const priorityValue = Number(priority);
     if (!Number.isFinite(priorityValue)) throw new Error('优先级必须是数字（数字越大越优先）');
-    const chosen = tested.filter((m) => selected.has(m.id));
-    if (chosen.length === 0) throw new Error('请至少勾选一个要配置的模型');
+    const chosen = tested === null ? [] : tested.filter((m) => selected.has(m.id));
+    if (tested !== null && chosen.length === 0) throw new Error('请至少勾选一个要配置的模型');
     if (mode === 'known') {
       const next: any = initial ? clone(initial) : { id: targetId, credentials: {}, enabled_models: 'all', priority: priorityValue, weight: 1 };
       next.priority = priorityValue;
@@ -107,17 +109,19 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
         else next.credentials.api_key = apiKey.trim();
       }
       if (isEdit && !next.credentials.api_key && !next.api_key && !next.overrides?.api_key) throw new Error('请填写 API 密钥后再保存');
-      // Only the models checked here are enabled for this provider. IDs that
-      // the live upstream returned but the metadata catalog does not know are
-      // stored as supplemental model definitions so they still route.
-      next.enabled_models = chosen.map((m) => m.id);
-      delete next.exclude_models;
-      const supplemental = chosen.filter((m) => m.known === false).map((m) => {
-        const old = (initial?.models || []).find((x: any) => (typeof x === 'string' ? x : x.name) === m.id);
-        const base = typeof old === 'object' && old ? clone(old) : {};
-        return { ...base, name: m.id, ...(m.name && m.name !== m.id ? { display_name: m.name } : {}) };
-      });
-      if (supplemental.length > 0) next.models = supplemental; else delete next.models;
+      // Without a new probe, preserve the existing model selection and only
+      // save other edits (priority, API key, endpoint). A successful probe
+      // replaces the selection with the checked models.
+      if (tested !== null) {
+        next.enabled_models = chosen.map((m) => m.id);
+        delete next.exclude_models;
+        const supplemental = chosen.filter((m) => m.known === false).map((m) => {
+          const old = (initial?.models || []).find((x: any) => (typeof x === 'string' ? x : x.name) === m.id);
+          const base = typeof old === 'object' && old ? clone(old) : {};
+          return { ...base, name: m.id, ...(m.name && m.name !== m.id ? { display_name: m.name } : {}) };
+        });
+        if (supplemental.length > 0) next.models = supplemental; else delete next.models;
+      }
       return next;
     }
     if (!baseUrl.trim()) throw new Error('请填写上游接口基址（Base URL）');
@@ -131,11 +135,13 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
     next.protocol = protocol;
     if (apiKey.trim()) { next.api_key = apiKey.trim(); delete next.auth; if (isPlainObject(next.credentials)) delete next.credentials.api_key; }
     else if (!isEdit) next.auth = 'none';
-    next.models = chosen.map((m) => {
-      const old = initial?.custom ? (initial.models || []).find((x: any) => (typeof x === 'string' ? x : x.name) === m.id) : undefined;
-      const base = typeof old === 'object' && old ? clone(old) : {};
-      return { ...base, name: m.id, ...(m.name && m.name !== m.id ? { display_name: m.name } : {}) };
-    });
+    if (tested !== null) {
+      next.models = chosen.map((m) => {
+        const old = initial?.custom ? (initial.models || []).find((x: any) => (typeof x === 'string' ? x : x.name) === m.id) : undefined;
+        const base = typeof old === 'object' && old ? clone(old) : {};
+        return { ...base, name: m.id, ...(m.name && m.name !== m.id ? { display_name: m.name } : {}) };
+      });
+    }
     delete next.enabled_models; delete next.exclude_models;
     return next;
   }
@@ -157,7 +163,7 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
     <div className="overlay provider-overlay show-provider" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !testing && !saving) onClose(); }}>
       <section className="provider-dialog simple-provider-dialog" role="dialog" aria-modal="true" aria-labelledby="providerDialogTitle">
         <div className="provider-dialog-head">
-          <div><div className="eyebrow">{isEdit ? '编辑服务商' : '添加服务商'}</div><h2 id="providerDialogTitle">{isEdit ? `编辑 ${initial.name || initial.id}` : '添加服务商'}</h2><div className="card-sub">{isEdit ? '可以直接测试连接；密钥留空表示沿用已保存的密钥。' : '选择服务商或完全自定义，填写 API 密钥，测试获取模型后即可添加。'}</div></div>
+          <div><div className="eyebrow">{isEdit ? '编辑服务商' : '添加服务商'}</div><h2 id="providerDialogTitle">{isEdit ? `编辑 ${initial.name || initial.id}` : '添加服务商'}</h2><div className="card-sub">{isEdit ? '可以直接保存优先级等修改并沿用原有模型；只有重新测试并勾选模型才会替换现有模型。密钥留空表示沿用已保存的密钥。' : '选择服务商或完全自定义，填写 API 密钥，测试获取模型后即可添加。'}</div></div>
           <button type="button" className="icon-btn" aria-label="关闭" disabled={testing || saving} onClick={onClose}>✕</button>
         </div>
         <div className="provider-dialog-body">
@@ -220,7 +226,7 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
                 {probedModels.length === 0 && <div className="models-empty-filter">没有匹配搜索条件的模型</div>}
               </div>
             </div>}
-            <div className="form-actions simple-actions"><div className="form-actions-note">只保存你勾选的模型，保存后立即生效，无需重启。上游密钥只保存在本机配置，不会写入日志或回显。</div><div className="form-actions-buttons"><button type="button" className="btn" disabled={testing || saving} onClick={onClose}>取消</button><button type="submit" className="btn btn-primary" disabled={saving || testing || !tested || selected.size === 0}>{saving ? '保存中…' : isEdit ? '保存修改' : '添加服务商'}</button></div></div>
+            <div className="form-actions simple-actions"><div className="form-actions-note">{isEdit ? '编辑时未重新测试模型会保留原模型选择；重新测试后只保存新勾选的模型。保存后立即生效，无需重启。' : '只保存你勾选的模型，保存后立即生效，无需重启。'}上游密钥只保存在本机配置，不会写入日志或回显。</div><div className="form-actions-buttons"><button type="button" className="btn" disabled={testing || saving} onClick={onClose}>取消</button><button type="submit" className="btn btn-primary" disabled={saving || testing || !canSaveModels}>{saving ? '保存中…' : isEdit ? '保存修改' : '添加服务商'}</button></div></div>
           </form>
         </div>
       </section>
