@@ -6,7 +6,7 @@ import { AliasGroupEditor, type AliasCandidate, type AliasGroupDraft } from '../
 import { ProviderQuota } from '../components/ProviderQuota';
 import { QuotaConfigDialog } from '../components/QuotaConfigDialog';
 import { useToast } from '../components/Toast';
-import { clone, fmtInt, fmtShortTime, isPlainObject, providerPalette } from '../utils';
+import { clone, fmtCost, fmtInt, fmtShortTime, fmtTokens, isPlainObject, providerPalette } from '../utils';
 
 function ProviderCard({ pc, runtime, quotaCard, onEdit, onToggle, toggling, onDelete, onConfigureQuota }: { pc: any; runtime: any; quotaCard: any; onEdit: () => void; onToggle: () => void; toggling: boolean; onDelete: () => void; onConfigureQuota: () => void }) {
   const isCustom = pc.custom === true, id = String(pc.id || ''), name = pc.name || runtime?.name || id;
@@ -22,22 +22,42 @@ function ProviderCard({ pc, runtime, quotaCard, onEdit, onToggle, toggling, onDe
   const excluded = allMode && Array.isArray(pc.exclude_models) ? pc.exclude_models.length : 0;
   const manualCount = !isCustom && Array.isArray(pc.enabled_models) ? pc.enabled_models.length : 0;
   const issue = runtime?.issues?.[0];
+  const baseLabel = runtime?.baseUrl || (isCustom ? pc.base_url || '未填写接口基址' : '官方默认端点');
+  const modelScope = isCustom ? '自定义模型' : allMode ? (excluded > 0 ? `全部启用，排除 ${fmtInt(excluded)} 个` : '全部启用') : `手动白名单 ${fmtInt(manualCount)} 个`;
+  const metaTitle = [`接口：${protocol} · ${baseLabel}`, `优先级 ${pc.priority ?? 0} · 权重 ${pc.weight ?? 1}`, modelScope].join('\n');
+  const iconStyle = { '--pc-a': a, '--pc-b': b, '--pc-a-soft': `${a}33`, '--pc-b-soft': `${b}22`, '--pc-text': text } as any;
+  const local = quotaCard?.local || { requests: 0, tokens: 0, costUsd: 0 };
   return (
-    <article className={`config-provider-card${disabled ? ' disabled' : ready ? '' : ' unready'}`}>
-      <div className="config-provider-icon" style={{ background: `linear-gradient(145deg, ${a}33, ${b}22)`, color: text }}>{id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'AI'}</div>
-      <div style={{ minWidth: 0 }}>
-        <div className="config-provider-name">{name} <span className="badge">{id}</span> {isCustom ? <span className="badge violet">自定义</span> : <span className="badge info">models.dev</span>}</div>
-        <div className="config-provider-meta" title={runtime?.baseUrl || ''}>{protocol} · {runtime?.baseUrl || (isCustom ? pc.base_url || '未填写接口基址' : '使用目录提示/官方默认端点')}</div>
-        <div className="config-provider-rules">
-          {isCustom ? <span className="rule-chip">自定义 <b>{fmtInt(enabledModels.length)}</b> 个模型</span> : allMode ? <span className="rule-chip">全部启用 + 黑名单{excluded > 0 && <> <b>排除 {excluded}</b></>}</span> : <span className="rule-chip">手动白名单 <b>{manualCount}</b> 个</span>}
-          <span className="rule-chip">优先级 <b>{pc.priority ?? 0}</b></span><span className="rule-chip">权重 <b>{pc.weight ?? 1}</b></span>{disabled ? <span className="badge">已禁用</span> : ready ? <span className="badge success dot">就绪</span> : <span className="badge warn dot">未就绪</span>}
+    <article className={`config-provider-card provider-tile${disabled ? ' disabled' : ready ? '' : ' unready'}`} data-provider-id={id}>
+      <header className="provider-tile-head">
+        <div className="config-provider-icon" style={iconStyle}>{id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'AI'}</div>
+        <div className="provider-tile-title">
+          <div className="provider-tile-name-row">
+            <span className="provider-tile-name" title={name}>{name}</span>
+            {isCustom && <span className="badge violet">自定义</span>}
+          </div>
+          {name !== id && <div className="provider-tile-id" title={id}>{id}</div>}
         </div>
-        {!ready && !disabled && issue && <div className="provider-issues"><span>! {issue}</span></div>}
-        {disabled && <div className="provider-disabled-note">此服务商已禁用：不会参与统一入口、模型列表、专属接口和自动降级路由；余额查询和配置仍保留。</div>}
+        <div className="provider-tile-state">{disabled ? <span className="badge" title="不会参与统一入口、模型列表、专属接口和自动降级；配置、凭据、余额快照和本地用量保留。">已禁用</span> : ready ? <span className="badge success dot">就绪</span> : <span className="badge warn dot" title={issue || '服务商尚未就绪'}>未就绪</span>}</div>
+      </header>
+      <div className="provider-tile-meta" title={metaTitle}>
+        <span className="provider-tile-protocol">{protocol}</span>
+        <span className="provider-tile-dot">·</span>
+        <span>优先级 <b>{pc.priority ?? 0}</b></span>
+        <span className="provider-tile-dot">·</span>
+        <span><b>{fmtInt(enabledModels.length)}</b> 个模型</span>
       </div>
-      <div className="config-provider-models"><div className="config-models-count">{fmtInt(enabledModels.length)} 个已启用模型</div><div className="config-model-chips">{enabledModels.slice(0, 7).map((m) => <span key={m} className="model-chip" title={m}>{m}</span>)}{enabledModels.length > 7 && <span className="model-chip more">+{enabledModels.length - 7}</span>}{enabledModels.length === 0 && <span className="muted" style={{ fontSize: 10.5 }}>保存并配置凭据后即可调用</span>}</div></div>
-      <div className="config-provider-actions"><button type="button" className="btn btn-sm" onClick={onEdit}>编辑</button><button type="button" className={`btn btn-sm${disabled ? ' btn-primary' : ' btn-danger-soft'}`} disabled={toggling} onClick={onToggle}>{toggling ? '处理中…' : disabled ? '启用' : '禁用'}</button><button type="button" className="btn btn-sm btn-danger-soft" onClick={onDelete}>删除</button></div>
-      <ProviderQuota card={quotaCard} onConfigure={onConfigureQuota} />
+      {!ready && !disabled && issue && <div className="provider-tile-issue" title={issue}>! {issue}</div>}
+      <ProviderQuota card={quotaCard} compact />
+      <footer className="provider-tile-footer">
+        <span className="provider-tile-local" title={`本网关近 24 小时：${fmtInt(local.requests)} 次请求 · ${fmtTokens(local.tokens)} 个令牌 · 估算 ${fmtCost(local.costUsd)}`}>24h · {fmtInt(local.requests)} 次 · {fmtCost(local.costUsd)}</span>
+        <div className="provider-tile-actions">
+        <button type="button" className="btn btn-sm" onClick={onConfigureQuota}>配置查询</button>
+        <button type="button" className="btn btn-sm" onClick={onEdit}>编辑</button>
+        <button type="button" className={`btn btn-sm${disabled ? ' btn-primary' : ' btn-danger-soft'}`} disabled={toggling} onClick={onToggle}>{toggling ? '处理中…' : disabled ? '启用' : '禁用'}</button>
+        <button type="button" className="btn btn-sm btn-danger-soft" onClick={onDelete}>删除</button>
+        </div>
+      </footer>
     </article>
   );
 }
@@ -187,11 +207,10 @@ export function ConfigPage({ tick }: { tick: number }) {
   const disabledCount = runtime.filter((p) => p.disabled).length;
   return (
     <>
-      <div className="page-head"><div><div className="lead"><strong style={{ color: 'var(--text-soft)' }}>这里不需要你手写 YAML。</strong>在可视化表单里添加服务商、填上游凭据、搜索并勾选要开放的模型；保存后所有入口链接和模型列表立即更新。真正的上游 API 密钥只保存在本机配置文件并脱敏显示。</div></div>{configured.length > 0 && <div className="config-tabs"><button type="button" className="config-tab active"><Icon name="shield" size={14} /> 可视化配置</button><button type="button" className="config-tab" onClick={() => setViewMode('yaml')}>高级 YAML</button></div>}</div>
-      <div className="config-overview-banner"><div className="co-icon"><Icon name="shield" /></div><div><div className="co-title">你只需要配置「服务商 + 凭据 + 模型」，网关地址、协议转换、日志、额度和路由由系统负责</div><div className="co-desc">已配置 {fmtInt(configured.length)} 个服务商，其中 {fmtInt(readyCount)} 个就绪{disabledCount > 0 ? `，${fmtInt(disabledCount)} 个已禁用` : ''}。{configured.length === 0 ? '点右侧按钮添加第一个；模型由选中的服务商自动带出，不需要逐条手写。' : '修改保存后立即热加载；余额在下方每个服务商卡片中显示。'}</div></div><div className="co-actions"><button type="button" className="btn btn-primary" onClick={() => setDialog({ initial: null, nonce: ++nonce.current })}>+ 添加服务商</button></div></div>
-      <section className="card">
-        <div className="card-header"><div><div className="card-title"><Icon name="link" /> 已配置的服务商</div><div className="card-sub">每个服务商卡片显示启用状态、当前余额/套餐窗口与本地用量；禁用后立即退出路由和所有模型列表，重新启用即可恢复。</div></div><div className="provider-header-actions"><button type="button" className={`btn btn-sm${quotaBusy ? ' spin' : ''}`} disabled={quotaBusy} onClick={() => void refreshQuota()}><Icon name="refresh" size={14} />刷新余额</button><span className="badge info">配置版本 v{version}</span></div></div>
-        {configured.length === 0 ? <div className="config-empty"><div className="empty-state"><div className="empty-icon">＋</div><strong>还没有服务商</strong><p>点击「+ 添加服务商」：选择 models.dev 中的 OpenAI / Anthropic / 第三方服务商，或者添加自定义 vLLM。填好 API 密钥并勾选模型，保存后马上可以请求。</p></div><div style={{ display: 'flex', justifyContent: 'center' }}><button type="button" className="btn btn-primary" onClick={() => setDialog({ initial: null, nonce: ++nonce.current })}>+ 添加第一个服务商</button></div></div>
+      <div className="page-head provider-page-head"><div><div className="lead"><strong style={{ color: 'var(--text-soft)' }}>接口、模型和额度，一张卡片看全。</strong> 修改后立即热加载，无需重启。</div></div>{configured.length > 0 && <div className="config-tabs"><button type="button" className="config-tab active"><Icon name="shield" size={14} /> 可视化配置</button><button type="button" className="config-tab" onClick={() => setViewMode('yaml')}>高级 YAML</button></div>}</div>
+      <section className="card provider-board">
+        <div className="card-header provider-board-head"><div><div className="card-title"><Icon name="link" /> 全部服务商 <span className="badge info">v{version}</span></div><div className="card-sub">共 {fmtInt(configured.length)} 个 · 就绪 {fmtInt(readyCount)}{disabledCount > 0 ? ` · 已禁用 ${fmtInt(disabledCount)}` : ''}</div></div><div className="provider-header-actions"><button type="button" className={`btn btn-sm${quotaBusy ? ' spin' : ''}`} disabled={quotaBusy} onClick={() => void refreshQuota()}><Icon name="refresh" size={14} />刷新余额</button><button type="button" className="btn btn-primary btn-sm" onClick={() => setDialog({ initial: null, nonce: ++nonce.current })}>+ 添加服务商</button></div></div>
+        {configured.length === 0 ? <div className="config-empty"><div className="empty-state"><div className="empty-icon">＋</div><strong>还没有服务商</strong><p>点击右上角「+ 添加服务商」：选择 models.dev 中的 OpenAI / Anthropic / 第三方服务商，或者添加自定义接口。</p></div></div>
           : <div className="config-provider-list">{configured.map((pc: any) => <ProviderCard key={pc.id} pc={pc} runtime={runtimeById.get(pc.id)} quotaCard={(quota?.cards || []).find((c: any) => c.providerId === pc.id)} onEdit={() => setDialog({ initial: pc, nonce: ++nonce.current })} onToggle={() => void toggleProvider(pc.id)} toggling={togglingId === pc.id} onDelete={() => void deleteProvider(pc.id)} onConfigureQuota={() => setQuotaDialog({ initial: pc, nonce: ++nonce.current })} />)}</div>}
       </section>
       {configured.length > 0 && <AliasGroupEditor groups={aliasRows} setGroups={setAliasRows} candidates={aliasCandidates} onSave={() => void saveAliases()} saving={aliasBusy} />}

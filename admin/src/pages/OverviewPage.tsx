@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Icon, type IconName } from '../icons';
 import { CalendarHeatmap, CategoricalDonut, HorizontalRankChart, TrendChart, VerticalBarChart, type CalendarMetric, type TrendMetric } from '../components/Charts';
 import { useChartPalette } from '../components/EChart';
 import { CopyButton } from '../components/CopyButton';
-import { QuotaCard } from '../components/QuotaCard';
-import { useToast } from '../components/Toast';
-import { fmtCost, fmtDuration, fmtInt, fmtShortTime, fmtTokens, maskGatewayKey, tzOffsetMinutes } from '../utils';
+import { fmtCost, fmtDuration, fmtInt, fmtTokens, maskGatewayKey, tzOffsetMinutes } from '../utils';
 
 function Kpi({ label, value, unit, icon, foot, tone }: { label: string; value: any; unit?: string; icon: IconName; foot: any; tone: string }) {
   return <div className={`kpi tone-${tone}`}><div className="kpi-top"><span className="kpi-label">{label}</span><span className="kpi-icon"><Icon name={icon} /></span></div><div className="kpi-value">{value}{unit && <span className="unit">{unit}</span>}</div><div className="kpi-foot">{foot}</div></div>;
@@ -78,21 +76,13 @@ const LATENCY_NAMES: Record<string, string> = {
 };
 
 export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (o: any) => void }) {
-  const { toast } = useToast();
   const colors = useChartPalette();
-  const [data, setData] = useState<any>({ periods: null, calendar: null, providers: [], quota: null });
+  const [data, setData] = useState<any>({ periods: null, calendar: null, providers: [] });
   const [scope, setScope] = useState<Scope>('month');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [calMetric, setCalMetric] = useState<CalendarMetric>('requests');
   const [trendMetric, setTrendMetric] = useState<TrendMetric>('requests');
-  const [quotaBusy, setQuotaBusy] = useState(false);
-  const loadQuota = useCallback(async (force = false, silent = false) => {
-    try {
-      const quota = await api(`/admin/api/quota${force ? '?refresh=1' : ''}`);
-      setData((d: any) => ({ ...d, quota }));
-    } catch (e) { if (!silent) toast((e as Error).message, 'err'); }
-  }, [toast]);
   useEffect(() => {
     const controller = new AbortController();
     const now = Date.now();
@@ -117,10 +107,9 @@ export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (
       statsFor(startMonth, 'day'),
       api(`/admin/api/calendar?${cp}`, { signal: controller.signal }),
       api('/admin/api/providers', { signal: controller.signal }),
-      api('/admin/api/quota', { signal: controller.signal }),
-    ]).then(([overview, today, week, month, calendar, providersData, quota]) => {
+    ]).then(([overview, today, week, month, calendar, providersData]) => {
       onOverview(overview);
-      setData({ periods: { today, week, month }, calendar, providers: providersData.providers, quota });
+      setData({ periods: { today, week, month }, calendar, providers: providersData.providers });
       setLoading(false);
     }).catch((e) => { if ((e as Error).name !== 'AbortError' && (e as any).status !== 401) { setError((e as Error).message); setLoading(false); } });
     return () => controller.abort();
@@ -128,11 +117,10 @@ export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (
   }, [tick]);
   if (loading) return <><div className="period-grid">{[0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 152, borderRadius: 16 }} />)}</div><div className="kpi-grid">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton kpi" />)}</div><div className="card cal-card"><div className="card-header"><div><div className="card-title">年度用量日历</div></div></div><div className="skeleton skeleton-line" style={{ height: 120 }} /></div></>;
   if (error) return <div className="card load-error"><strong>总览数据加载失败</strong><span>{error}</span><button className="btn" onClick={() => location.reload()}>重新加载</button></div>;
-  const { periods, calendar, providers, quota } = data;
+  const { periods, calendar, providers } = data;
   const period = periods[scope];
   const summary = period.summary;
   const scopeLabel = SCOPES.find((s) => s.id === scope)?.label || '';
-  const refreshQuota = async () => { setQuotaBusy(true); await loadQuota(true); setQuotaBusy(false); toast('额度卡片已刷新', 'ok', 2200); };
 
   const input = summary.inputTokens || 0;
   const cacheRead = summary.cacheReadTokens || 0;
@@ -213,7 +201,7 @@ export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (
           );
         })}
       </div>
-      <div className="overview-period-note"><span>当前统计范围：<strong>{scopeLabel}</strong></span><span>以下指标、趋势和排行均跟随所选周期；日历始终展示最近一年。</span></div>
+      <div className="overview-period-note"><span>当前统计范围：<strong>{scopeLabel}</strong></span><span>以下指标、趋势和排行均跟随所选周期；年度日历始终展示最近一年。余额与套餐请在「服务商」页面查看。</span></div>
       <Kpis summary={summary} scopeLabel={scopeLabel} />
       <div className="split-main section-gap">
         <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="trend" /> {scopeLabel}用量趋势</div><div className="card-sub">{scope === 'today' ? '按小时聚合' : '按天聚合'} · 悬停曲线查看请求、令牌、成本与延迟明细</div></div><div className="segmented" role="tablist" aria-label="趋势图指标">{(['requests', 'tokens', 'cost'] as TrendMetric[]).map((m) => <button key={m} className={trendMetric === m ? 'active' : ''} onClick={() => setTrendMetric(m)}>{m === 'requests' ? '请求次数' : m === 'tokens' ? '令牌用量' : '估算成本'}</button>)}</div></div><TrendChart buckets={period.buckets} metric={trendMetric} /><div className="chart-foot"><span>区间总计 <strong>{fmtInt(summary.requests)}</strong> 次请求</span><span><strong>{fmtInt(summary.totalTokens)}</strong> 个令牌</span><span>估算 <strong>{fmtCost(summary.costUsd)}</strong></span><span>定价来源 models.dev</span></div></section>
@@ -234,11 +222,6 @@ export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (
         <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="latency" /> 响应延迟分布</div><div className="card-sub">按请求总延迟分档 · 包含上游耗时与流式传输时间</div></div></div><VerticalBarChart items={latencyItems} height={280} colorKey="blue" unit="次" ariaLabel={`${scopeLabel}响应延迟分布`} /></section>
         <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="cost" /> 估算成本构成</div><div className="card-sub">按输入、输出与缓存读写拆解估算费用；未计价或无用量请求不计入构成</div></div></div><CategoricalDonut items={costItems} centerValue={fmtCost(summary.costUsd)} centerLabel="估算总成本" unit=" 美元" height={280} /><div className="chart-foot"><span>已估算 <strong>{fmtInt(summary.pricedRequests)}</strong> 次</span><span>定价来源 models.dev · 估算值不等于服务商账单</span></div></section>
       </div>
-      {providers.length > 0 && <>
-        <div className="quota-section-head"><div><h2>已配置服务商的额度</h2><div className="section-kicker">只展示你配置过的服务商 · {quota?.fetchedAt ? `快照 ${fmtShortTime(quota.fetchedAt)}` : '正在同步…'}</div></div><button className={`btn btn-sm${quotaBusy ? ' spin' : ''}`} disabled={quotaBusy} onClick={() => void refreshQuota()}><Icon name="refresh" size={15} /><span>刷新额度</span></button></div>
-        <div className="quota-grid">{(quota?.cards || []).map((c: any) => <QuotaCard key={c.providerId} card={c} />)}</div>
-        <div className="section-kicker" style={{ marginTop: 10 }}>卡片底部显示本网关近 24 小时本地用量；上游失败时保留上次成功快照并注明原因。</div>
-      </>}
     </>
   );
 }
