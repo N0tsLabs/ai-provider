@@ -217,10 +217,6 @@ p { margin: 0; }
 }
 .cal-cell:not(.empty):hover { transform: scale(1.38); filter: brightness(1.2); position: relative; z-index: 2; outline: 1px solid rgba(255,255,255,0.24); }
 .cal-cell.empty { background: transparent; border-color: transparent; }
-.cal-cell[data-level="1"] { background: #0e4429; border-color: rgba(38, 166, 65, 0.2); }
-.cal-cell[data-level="2"] { background: #006d32; border-color: rgba(57, 211, 83, 0.18); }
-.cal-cell[data-level="3"] { background: #26a641; border-color: rgba(57, 211, 83, 0.22); }
-.cal-cell[data-level="4"] { background: #39d353; border-color: rgba(57, 211, 83, 0.35); box-shadow: 0 0 9px rgba(57, 211, 83, 0.26); }
 .cal-cell.today { box-shadow: inset 0 0 0 1px var(--mint), 0 0 6px rgba(56,220,178,0.25); }
 .cal-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 13px; }
 .cal-legend { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; }
@@ -935,14 +931,6 @@ body { transition: background .18s ease, color .18s ease; }
 .copy-btn:hover { color: var(--link); border-color: var(--accent); background: var(--cyan-soft); }
 .onboarding-line { background: var(--amber-soft); border-color: rgba(191,136,3,.25); color: var(--amber); }
 .cal-cell { background: var(--cal-empty); border-color: var(--line); }
-.cal-cell[data-level="1"] { background: #0e4429; border-color: rgba(38,166,65,.2); }
-.cal-cell[data-level="2"] { background: #006d32; border-color: rgba(57,211,83,.18); }
-.cal-cell[data-level="3"] { background: #26a641; border-color: rgba(57,211,83,.22); }
-.cal-cell[data-level="4"] { background: #39d353; border-color: rgba(57,211,83,.35); box-shadow: none; }
-html[data-theme="light"] .cal-cell[data-level="1"] { background: #9be9a8; border-color: #8ad997; }
-html[data-theme="light"] .cal-cell[data-level="2"] { background: #40c463; border-color: #38b35a; }
-html[data-theme="light"] .cal-cell[data-level="3"] { background: #30a14e; border-color: #2c9447; }
-html[data-theme="light"] .cal-cell[data-level="4"] { background: #216e39; border-color: #1d6333; }
 .cal-cell.today { box-shadow: inset 0 0 0 2px var(--accent); }
 .trend-svg .grid-line { stroke: var(--line); }
 .trend-svg .axis-label { fill: var(--muted); }
@@ -1274,18 +1262,14 @@ html[data-theme="light"] .model-directory-row.conflict { background: rgba(191,13
 .cal-legend-wrap { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
 .cal-threshold-note { font-family: var(--mono); font-size: 10px; color: var(--muted); }
 
-/* Five monotonic green tiers for request counts; high fixed thresholds stop
-   small daily workloads from being coloured like heavy usage. */
-.cal-cell[data-level="1"] { background: #0e4429; border-color: rgba(38,166,65,.2); }
-.cal-cell[data-level="2"] { background: #006d32; border-color: rgba(57,211,83,.22); }
-.cal-cell[data-level="3"] { background: #26a641; border-color: rgba(57,211,83,.28); }
-.cal-cell[data-level="4"] { background: #39d353; border-color: rgba(57,211,83,.38); box-shadow: none; }
-.cal-cell[data-level="5"] { background: #7ee787; border-color: rgba(126,231,135,.5); box-shadow: none; }
-html[data-theme="light"] .cal-cell[data-level="1"] { background: #c6efd0; border-color: #b4e3c0; }
-html[data-theme="light"] .cal-cell[data-level="2"] { background: #97e0ad; border-color: #88d69f; }
-html[data-theme="light"] .cal-cell[data-level="3"] { background: #57c978; border-color: #4dbb6d; }
-html[data-theme="light"] .cal-cell[data-level="4"] { background: #26a641; border-color: #229839; box-shadow: none; }
-html[data-theme="light"] .cal-cell[data-level="5"] { background: #146c35; border-color: #105e2e; box-shadow: none; }
+/* Five monotonic green tiers for request counts (few → many: light → deep
+   green); high fixed thresholds stop small daily workloads from being
+   coloured like heavy usage. Both themes use the same ordered ramp. */
+.cal-cell[data-level="1"] { background: #c6efd0; border-color: #b4e3c0; }
+.cal-cell[data-level="2"] { background: #97e0ad; border-color: #88d69f; }
+.cal-cell[data-level="3"] { background: #57c978; border-color: #4dbb6d; }
+.cal-cell[data-level="4"] { background: #26a641; border-color: #229839; box-shadow: none; }
+.cal-cell[data-level="5"] { background: #146c35; border-color: #105e2e; box-shadow: none; }
 
 @media (max-width: 980px) {
   .overview-charts { grid-template-columns: 1fr; }
