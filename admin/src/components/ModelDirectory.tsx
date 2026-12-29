@@ -46,6 +46,8 @@ export function ModelDirectory({ data }: { data: any }) {
   const active = query.trim() !== '' || providerFilter !== '';
   const modelGroups = useMemo(() => groupModelsByFamily(filtered, (m: any) => m.id, (m: any) => m.displayName || ''), [filtered]);
   useEffect(() => { setCollapsedFamilies(new Set()); }, [query, providerFilter]);
+  const allFamiliesCollapsed = modelGroups.length > 0 && modelGroups.every((group) => collapsedFamilies.has(group.key));
+  const anyFamilyCollapsed = modelGroups.some((group) => collapsedFamilies.has(group.key));
   function testModel(id: string) {
     localStorage.setItem('ai_gateway_playground_model', id);
     location.hash = 'playground';
@@ -84,6 +86,10 @@ export function ModelDirectory({ data }: { data: any }) {
       <div className="model-dir-tools">
         <div className="model-dir-search"><Icon name="search" size={15} /><input id="modelDirectorySearch" className="input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索模型 ID、名称或服务商…" autoComplete="off" spellCheck={false} />{query && <button type="button" className="icon-btn" aria-label="清除搜索" onClick={() => setQuery('')}>✕</button>}</div>
         <SelectField value={providerFilter} onChange={setProviderFilter} options={providerOptions} className="model-dir-provider-filter" ariaLabel="按服务商筛选模型" />
+        <div className="family-bulk-actions">
+          <button type="button" className="btn btn-sm" disabled={modelGroups.length === 0 || allFamiliesCollapsed} title="收起所有模型系列，只保留分组标题" onClick={() => setCollapsedFamilies(new Set(modelGroups.map((group) => group.key)))}>折叠全部</button>
+          <button type="button" className="btn btn-sm" disabled={modelGroups.length === 0 || !anyFamilyCollapsed} title="展开所有模型系列，显示每个分组内的模型" onClick={() => setCollapsedFamilies(new Set())}>展开全部</button>
+        </div>
         <span className="model-dir-count">{active ? `匹配 ${fmtInt(filtered.length)} / ${fmtInt(models.length)} 个` : `共 ${fmtInt(models.length)} 个`}</span>
       </div>
       {filtered.length === 0 ? (

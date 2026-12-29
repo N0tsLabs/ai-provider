@@ -1395,3 +1395,5 @@ html[data-theme="light"] .cal-cell[data-level="5"] { background: #146c35; border
 .model-list-family-head .model-family-toggle svg { width: 14px; height: 14px; transition: transform .14s ease; }
 .model-list-family-head .model-family-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .model-list-family-head .model-family-toggle strong { font-size: 12px; }
+.family-bulk-actions { display: inline-flex; align-items: center; gap: 6px; }
+.probe-select-tools { flex-wrap: wrap; }

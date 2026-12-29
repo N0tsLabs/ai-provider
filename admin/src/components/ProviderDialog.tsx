@@ -46,6 +46,8 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
   const visibleSelectedCount = visibleIds.reduce((count, id) => count + (selected.has(id) ? 1 : 0), 0);
   const hasSearch = modelSearch.trim() !== '';
   const allVisibleSelected = visibleIds.length > 0 && visibleSelectedCount === visibleIds.length;
+  const allGroupsCollapsed = modelGroups.length > 0 && modelGroups.every((group) => collapsedGroups.has(group.key));
+  const anyGroupCollapsed = modelGroups.some((group) => collapsedGroups.has(group.key));
   const updateVisible = (select: boolean) => setSelected((previous) => updateVisibleSelection(previous, visibleIds, select));
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !testing && !saving) onClose(); };
@@ -187,6 +189,8 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
               <div className="probe-result-head"><span className="probe-ok"><Icon name="check" size={14} /></span><strong>连接成功 · 获取到 {fmtInt(tested.length)} 个模型</strong><span className="probe-selected-count">已选择 <b>{fmtInt(selected.size)}</b> 个</span></div>
               <div className="probe-select-tools">
                 <div className="combobox" style={{ flex: 1, minWidth: 150 }}><div className="combobox-input-wrap"><Icon name="search" size={14} className="combobox-search-icon" /><input id="probeModelSearch" className="input combobox-input" placeholder="搜索模型 ID / 名称…" value={modelSearch} onChange={(e) => setModelSearch(e.target.value)} autoComplete="off" /></div></div>
+                <button type="button" className="btn btn-sm" disabled={modelGroups.length === 0 || allGroupsCollapsed} title="收起所有模型系列，只保留分组标题" onClick={() => setCollapsedGroups(new Set(modelGroups.map((group) => group.key)))}>折叠全部</button>
+                <button type="button" className="btn btn-sm" disabled={modelGroups.length === 0 || !anyGroupCollapsed} title="展开所有模型系列，显示每个分组内的模型" onClick={() => setCollapsedGroups(new Set())}>展开全部</button>
                 <button type="button" className="btn btn-sm" disabled={probedModels.length === 0 || allVisibleSelected} title={hasSearch ? '只全选当前搜索结果，已选中的其他模型会保留' : '选择获取到的全部模型'} onClick={() => updateVisible(true)}>{hasSearch ? '全选当前' : '全选全部'}</button>
                 <button type="button" className="btn btn-sm" disabled={visibleSelectedCount === 0} title={hasSearch ? '只取消当前搜索结果的选中状态，其他已选模型会保留' : '取消选择全部模型'} onClick={() => updateVisible(false)}>{hasSearch ? '取消当前' : '取消全选'}</button>
               </div>
