@@ -217,6 +217,22 @@ describe('OpenAI Chat and Anthropic native routing', () => {
     expect(Object.keys(log)).not.toContain('requestBody');
   });
 
+  it('logs DeepSeek Harness from its application UA instead of the OpenAI Stainless SDK headers', async () => {
+    const ua = 'deepseek-harness/0.4.0-rc.2 (+https://github.com/deepseek-ai/deepseek-harness) dsh-profile/desktop';
+    const response = await call('/v1/chat/completions', {
+      headers: {
+        ...AUTH_O, 'User-Agent': ua,
+        'x-stainless-lang': 'js', 'x-stainless-package-version': '6.21.0', 'x-stainless-runtime': 'node',
+      },
+      body: { model: 'gpt-mock', messages: [{ role: 'user', content: 'identify this client' }] },
+    });
+    expect(response.status).toBe(200);
+    const log = await logFor(response);
+    expect(log).toMatchObject({ clientName: 'DeepSeek Harness', clientVersion: '0.4.0-rc.2', userAgent: ua });
+    expect(log.clientMeta).toMatchObject({ 'x-stainless-lang': 'js', 'x-stainless-package-version': '6.21.0' });
+    expect(JSON.stringify(log)).not.toContain('gw-test-key');
+  });
+
   it('resolves aliases, provider-qualified pins and free pricing', async () => {
     const alias = await call('/v1/chat/completions', { headers: AUTH_O, body: { model: 'fast-local', messages: [{ role: 'user', content: 'alias' }] } });
     expect(alias.status).toBe(200);

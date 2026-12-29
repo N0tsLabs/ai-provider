@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { Usage } from '../types.js';
+import { extractClientIdentity } from '../providers/clientIdentity.js';
 
 export interface AttemptInput {
   providerId: string;
@@ -357,6 +358,48 @@ export class GatewayDatabase {
     if (!row) return null;
     const attemptRows = this.db.prepare('SELECT * FROM attempts WHERE request_id = ? ORDER BY id').all(String(row.request_id)) as Array<Record<string, unknown>>;
     return this.mapLog(row, attemptRows);
+  }
+
+  /**
+   * Older logs may have stored a generic SDK or "unknown" label even though the
+   * User-Agent carried the real application name. Re-run the current identity
+   * rules for those rows once at startup; explicitly identified rows are never
+   * overwritten.
+   */
+  reclassifyLegacyClientIdentities(): number {
+    const rows = this.db.prepare(`
+      SELECT id, client_name, client_version, user_agent, client_meta
+      FROM requests
+      WHERE user_agent IS NOT NULL AND user_agent <> '' AND (
+        client_name IS NULL OR client_name = '' OR client_name = '未知客户端'
+        OR client_name LIKE 'Stainless SDK%'
+        OR client_name LIKE 'OpenAI SDK%'
+        OR client_name LIKE 'Anthropic SDK%'
+      )
+    `).all() as Array<{ id: number; client_name: string | null; client_version: string | null; user_agent: string; client_meta: string | null }>;
+    if (rows.length === 0) return 0;
+    const update = this.db.prepare('UPDATE requests SET client_name = ?, client_version = ? WHERE id = ?');
+    const run = this.db.transaction(() => {
+      let changed = 0;
+      for (const row of rows) {
+        let meta: Record<string, string> = {};
+        if (row.client_meta) {
+          try {
+            const parsed: unknown = JSON.parse(row.client_meta);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) meta = parsed as Record<string, string>;
+          } catch {
+            meta = {};
+          }
+        }
+        const identity = extractClientIdentity({ 'user-agent': row.user_agent, ...meta }, null);
+        if (!identity.name || identity.name === '未知客户端') continue;
+        if (identity.name === row.client_name && identity.version === row.client_version) continue;
+        update.run(identity.name, identity.version, row.id);
+        changed++;
+      }
+      return changed;
+    });
+    return run();
   }
 
   private mapLog(row: Record<string, unknown>, attemptRows: Array<Record<string, unknown>>): Record<string, unknown> {

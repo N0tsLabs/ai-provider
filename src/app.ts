@@ -102,6 +102,12 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Gatew
   );
   if (!options.catalog && options.startCatalog !== false) await catalog.init();
   const db = new GatewayDatabase(path.join(settings.dataDir, 'gateway.sqlite'));
+  try {
+    db.reclassifyLegacyClientIdentities();
+  } catch {
+    // A backfill failure must never prevent the gateway from starting; new
+    // requests are classified with the current rules in any case.
+  }
   const adminAuth = new AdminAuth(settings.dataDir);
   await adminAuth.init();
   const clientKeys = new ClientKeyStore(settings.dataDir);
