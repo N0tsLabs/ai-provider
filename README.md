@@ -33,7 +33,7 @@
 - **对话测试**：左侧菜单保留独立对话测试页，可选择任意已启用模型发送消息，流式显示回复与思考过程，可停止、清空与复制。
 - **模型列表与接入**：独立「模型列表」可搜索、复制模型，每行提供「复制 → 轻量测试 → 对话测试」三个按钮；轻量测试只发送极小请求，返回连通性、实际服务商与延迟。独立「接入地址」页分区展示 OpenAI / Claude 地址、独立的网关 API Key 卡片、以及直接展开的服务商专属接口，可修改自定义网关 API Key。
 - **个人使用体验**：浅色 / VS Code 深色主题、中文界面、单进程运行、无 Redis 或外部数据库依赖。
-- **余额与套餐额度**：服务商卡片直接显示当前账户余额或订阅限制（5 小时滚动、每周、每月窗口、重置时间、进度条与剩余量）；上游失败保留上次快照，凭据缺失或不支持公开查询时明确说明原因，同时始终显示本网关近 24 小时本地用量。
+- **余额与套餐额度**：服务商卡片直接显示当前账户余额或订阅限制（5 小时滚动、每周、每月窗口、重置时间、进度条与剩余量）；上游失败保留上次快照，凭据缺失或不支持公开查询时明确说明原因，同时始终显示本网关近 24 小时本地用量。每张卡片都可打开「配置查询」，切换自动预设、自定义 JSON 接口或关闭查询；自定义支持请求地址、方式与 JSON 请求体、多种凭据发送方式、独立凭据、JSON 层级路径、余额分项、套餐窗口、数值换算，并可在保存前在线测试预览。
 - **服务商启用 / 禁用**：服务商卡片提供一键禁用。禁用后立即退出统一路由、自动降级、模型列表和专属接口，但配置、凭据、余额快照和本地用量保留；重新启用立即热加载恢复。
 - **开箱即用**：`npm start` 发现缺少构建产物或源码比产物更新时自动构建，缺少 `.env` / `config.yaml` 时自动生成安全默认文件；管理员密码在首次打开面板时由你自行设置。
 
@@ -146,11 +146,60 @@ providers:
 
 | 类型 | 已内置适配器 |
 | --- | --- |
-| 按量余额 | DeepSeek `/user/balance`、OpenRouter key/credits、Moonshot 余额、Z.ai / Zhipu 账户余额、MiniMax、小米 Token Plan、generic 自定义 JSON 映射 |
-| 套餐 / 订阅窗口 | OpenCode Go 用量接口、Command Code Credits / 5 小时 / 每周、Anthropic OAuth usage、ChatGPT / Codex OAuth usage、GitHub Copilot（实验性内部接口）、GLM Coding Plan、Kimi For Coding、MiniMax、Xiaomi Token Plan |
-| 无法自动查询 | 普通 OpenAI API Key 不提供账户余额（组织成本需要 Admin Key 与组织权限）；普通 Anthropic API Key 不提供订阅窗口（仅 OAuth 可查）；Google Gemini、Groq、Mistral 等按云账单计费，没有统一余额 API。面板会显示明确原因与本地统计 |
+| 按量余额 | DeepSeek `/user/balance`、Moonshot 余额、Z.ai / Zhipu 账户余额、OpenRouter key / credits、StepFun `/v1/accounts`（中国站 / 国际站）、Novita AI 余额、PPIO 余额、DeepInfra `/v1/me`、小米 MiMo 账户余额、ModelScope 魔粒 / Magicubes、Vercel AI Gateway Credits、AIHubMix Key 剩余额度（实验性） |
+| 套餐 / 订阅窗口 | OpenCode Go 用量接口、Command Code Credits / 5 小时 / 每周、Anthropic OAuth usage、ChatGPT / Codex OAuth usage、GitHub Copilot（实验性内部接口）、GLM Coding Plan、Kimi For Coding、MiniMax Coding Plan、Xiaomi Token Plan |
+| 自定义 JSON 映射 | 服务商卡片 →「配置查询」→「自定义 JSON 接口」，界面填写并实时测试；底层写入 `overrides.quota` 的 `generic` 映射 |
+| 无法自动查询 | 普通 OpenAI API Key 不提供账户余额（组织成本需要 Admin Key 与组织权限）；普通 Anthropic API Key 不提供订阅窗口（仅 OAuth 可查）；Google Gemini、Groq、Mistral 等按云账单计费，没有统一余额 API。部分旧接口（如 SiliconFlow 国际站 `/v1/user/info`、302.AI `/dashboard/balance`）已经下线，因此未作为可用自动预设。面板会显示明确原因与本地统计 |
 
-部分订阅接口属于官方 CLI 使用的只读接口或实验性接口，可能随官方更新变化；查询失败会保留上次成功快照。任意服务商还可在高级 YAML 的 `overrides.quota` 中配置 `generic` 映射到自己的只读 JSON 接口，或设为 `adapter: none` 关闭查询。禁用服务商可在界面点击或写成 `disabled: true`，不会删除任何配置或历史额度快照。
+部分订阅接口属于官方 CLI 使用的只读接口或实验性接口，可能随官方更新变化；查询失败会保留上次成功快照。
+
+### 自定义查询配置
+
+在 **服务商** 页面任意卡片余额面板的右上角点击 **「配置查询」**：
+
+- **自动（内置预设）**：按服务商 ID 使用上表适配器；没有内置适配器时明确提示，而不是猜测接口。
+- **自定义 JSON 接口**：适用于任意小型服务商、中转站或私有网关。无需先知道 YAML 字段，也不用修改推理 Key。
+- **关闭查询**：不向上游发额度请求，但保留本地近 24 小时用量。
+
+自定义模式支持：
+
+| 配置项 | 说明 |
+| --- | --- |
+| 查询地址 | 完整 URL，可带查询参数；只支持 `http://` / `https://` |
+| 请求方式与请求体 | `GET` / `POST` / `PUT` / `PATCH` / `DELETE`；非 GET 可填 JSON 请求体，自动发送 `Content-Type: application/json`，也可在 YAML 中覆盖 `content_type` |
+| 凭据发送方式 | `Authorization: Bearer`、`x-api-key`、`Authorization: <原值>`、自定义请求头（名称可设，例如 `X-API-Key`，可加 `Token` 等前缀）、URL 查询参数（参数名可设，例如 `key`）或无鉴权 |
+| 独立查询凭据 | 可选 `api_key`。留空复用该服务商保存的 API Key / OAuth 令牌；需要单独的管理 Key 时填写。界面和 `/admin/api/config-document` 会脱敏为 `__GATEWAY_SECRET_PRESERVED__`，保存时保留原值，在线测试时由后端还原使用 |
+| 余额提取 | JSON 路径（点号逐层 + `[数字]` 数组下标，例如 `balance_infos[0].total_available`）、显示名称、固定币种或币种字段路径、可选套餐名称路径、数值换算倍率（显示值 = 原始值 × 倍率）、可选余额分项（例如现金余额 / 赠金余额 / 冻结金额） |
+| 套餐窗口 | 可选多条：显示名称、已用数值路径、固定上限或上限路径、单位（百分比 / Credits / 次数 / USD / tokens / 计数）、重置时间路径、周期（5 小时滚动 / 每周 / 每月 / 今日 / 当前计费周期） |
+| 测试与错误 | 「测试查询」使用当前未保存表单直接请求上游，不写配置、不写额度缓存；预览展示提取后的余额 / 窗口 / 分项，并可展开原始响应 JSON 来确认层级。错误响应中的密钥会脱敏，失败时已保存卡片仍保留上次成功快照 |
+
+保存写入 `overrides.quota` 并立即热加载；配置变更后的首次查询会绕过旧的 SQLite 额度快照重新请求上游，只有刷新失败时才回退显示旧快照。原有高级 YAML 配置（`overrides.quota` / `quota` 的 `generic`、`adapter: none`、显式内置适配器名、额外 `headers` 等）保持兼容。通用映射示例：
+
+```yaml
+providers:
+  - id: my-vendor
+    custom: true
+    base_url: https://api.my-vendor.example/v1
+    protocol: openai
+    models: [my-model]
+    credentials:
+      api_key: ${MY_VENDOR_KEY}
+    overrides:
+      quota:
+        adapter: generic
+        endpoint: https://api.my-vendor.example/account/balance
+        method: GET
+        auth: bearer
+        balance:
+          path: data.balance
+          label: 账户余额
+          currency_path: data.currency
+          breakdown:
+            充值余额: data.cash
+            赠送余额: data.bonus
+```
+
+禁用服务商可在界面点击或写成 `disabled: true`，不会删除任何配置或历史额度快照。
 
 ## 开发与测试
 
@@ -161,7 +210,7 @@ npm test            # 构建前端并运行 Vitest
 npm run test:e2e    # 构建产物端到端测试（本地 mock 上游）
 ```
 
-当前测试包含 11 个测试文件、79 个用例，全部离线运行。测试覆盖协议转换、流式传输、路由降级、配置热加载、额度适配、统计、UI 工具函数、跨搜索结果批量选择模型、自动模型家族识别与分组、首次启动自动生成文件、管理员密码哈希保存与验证、网关 API Key 在线修改与持久化、服务商专属接口忽略启用模型过滤、服务商禁用/启用的热加载路由隔离、最小请求连通性/延迟测试，以及模型别名组的解析、去重、优先级排序、失败降级与热加载；浏览器验收覆盖首次设置密码、退出 / 重新登录、新菜单、模型测试入口、独立接入分区、自定义 Key、可视化别名组跨搜索多选、模型按系列分组及整组勾选、服务商余额/套餐面板与禁用启用、ECharts 渲染、主题重绘、日历阈值与响应式布局。
+当前测试包含 12 个测试文件、85 个用例，全部离线运行。测试覆盖协议转换、流式传输、路由降级、配置热加载、额度适配、统计、UI 工具函数、跨搜索结果批量选择模型、自动模型家族识别与分组、首次启动自动生成文件、管理员密码哈希保存与验证、网关 API Key 在线修改与持久化、服务商专属接口忽略启用模型过滤、服务商禁用/启用的热加载路由隔离、最小请求连通性/延迟测试，以及模型别名组的解析、去重、优先级排序、失败降级与热加载；额度测试额外覆盖新增的 8 个厂商预设、自定义请求方式 / 请求体 / 认证头 / 查询参数 / 独立凭据 / 数值换算 / JSON 路径、未保存配置在线预览与原始响应、配置接口密钥脱敏与还原、保存后的即时刷新；浏览器验收覆盖首次设置密码、退出 / 重新登录、新菜单、模型测试入口、独立接入分区、自定义 Key、可视化别名组跨搜索多选、模型按系列分组及整组勾选、服务商余额/套餐面板与禁用启用、服务商自定义额度查询弹窗全流程、ECharts 渲染、主题重绘、日历阈值与响应式布局。
 
 ## 项目结构
 

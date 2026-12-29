@@ -2,7 +2,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import YAML from 'yaml';
-import { parseConfigText } from '../src/config/config.js';
+import { parseConfigText, SECRET_SENTINEL } from '../src/config/config.js';
 import { buildRouter } from '../src/providers/router.js';
 import { QuotaService, type QuotaCard, type QuotaWindow } from '../src/quota/quota.js';
 import { GatewayDatabase } from '../src/storage/database.js';
@@ -11,7 +11,7 @@ import type { CatalogSnapshot, ParsedConfig } from '../src/types.js';
 let quotaServer: http.Server;
 let quotaBase = '';
 const failPaths = new Set<string>();
-const quotaRequests: Array<{ path: string; headers: http.IncomingHttpHeaders }> = [];
+const quotaRequests: Array<{ path: string; url: string; method: string; headers: http.IncomingHttpHeaders; body: string }> = [];
 let config: ParsedConfig;
 let db: GatewayDatabase;
 let service: QuotaService;
@@ -75,6 +75,17 @@ const fixtures: Record<string, unknown> = {
     five_hour: { used: 12, limit: 100, resets_at: '2026-12-22T06:00:00.000Z' },
     weekly: { used: 250, limit: 500, resets_at: '2026-12-28T00:00:00.000Z' },
   } },
+  '/stepfun': { object: 'account', balance: 88.8, total_cash_balance: 70, total_voucher_balance: 18.8 },
+  '/stepfun-ai': { object: 'account', balance: 45.25, total_cash_balance: 40, total_voucher_balance: 5.25 },
+  '/novita': { availableBalance: 123450, cashBalance: 100000, creditLimit: 50000, pendingCharges: 0, outstandingInvoices: 0 },
+  '/ppio': { availableBalance: '880000', cashBalance: '900000', creditLimit: '100000' },
+  '/xiaomi-mimo': { object: 'balance', is_available: true, balance_infos: [{ currency: 'CNY', cash_balance: '10.00', gift_balance: '20.00', frozen_balance: '2.50', credit_limit: '0.00', total_available: '32.50' }] },
+  '/deepinfra': { checklist: { stripe_balance: -42.5, overdue_invoices: 0, recent: 3.2 } },
+  '/modelscope': { success: true, data: { total_balance: 1500, available_balance: 1300, frozen_amount: 200 } },
+  '/vercel': { balance: 25.5 },
+  '/aihubmix': { object: 'list', total_usage: 12.5 },
+  '/generic-post': { meta: { currency: 'JPY' }, result: { remaining: '1234' } },
+  '/generic-query': { data: { balance: 66 } },
 };
 
 function customProvider(id: string, extra: Record<string, unknown>): Record<string, unknown> {
@@ -84,9 +95,11 @@ function customProvider(id: string, extra: Record<string, unknown>): Record<stri
 }
 
 beforeAll(async () => {
-  quotaServer = http.createServer((req, res) => {
+  quotaServer = http.createServer(async (req, res) => {
+    let requestBody = '';
+    for await (const chunk of req) requestBody += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
     const pathOnly = (req.url ?? '/').split('?')[0] ?? '/';
-    quotaRequests.push({ path: pathOnly, headers: req.headers });
+    quotaRequests.push({ path: pathOnly, url: req.url ?? '', method: req.method ?? 'GET', headers: req.headers, body: requestBody });
     if (failPaths.has(pathOnly)) {
       res.writeHead(500, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'Simulated quota endpoint failure' } }));
@@ -127,6 +140,24 @@ beforeAll(async () => {
     } }),
     customProvider('mystery', { api_key: 'mystery-key' }),
     customProvider('none-quota', { api_key: 'none-key', quota: { adapter: 'none' } }),
+    customProvider('stepfun', { api_key: 'sf-key', quota: { endpoint: `${quotaBase}/stepfun` } }),
+    customProvider('stepfun-ai', { api_key: 'sf-ai-key', quota: { endpoint: `${quotaBase}/stepfun-ai` } }),
+    customProvider('novita-ai', { api_key: 'nv-key', quota: { endpoint: `${quotaBase}/novita` } }),
+    customProvider('ppio', { api_key: 'ppio-key', quota: { endpoint: `${quotaBase}/ppio` } }),
+    customProvider('xiaomi', { api_key: 'mimo-key', quota: { endpoint: `${quotaBase}/xiaomi-mimo` } }),
+    customProvider('deepinfra', { api_key: 'di-key', quota: { endpoint: `${quotaBase}/deepinfra` } }),
+    customProvider('modelscope', { api_key: 'ms-token', quota: { endpoint: `${quotaBase}/modelscope` } }),
+    customProvider('vercel', { api_key: 'vc-key', quota: { endpoint: `${quotaBase}/vercel` } }),
+    customProvider('aihubmix', { api_key: 'ahm-key', quota: { endpoint: `${quotaBase}/aihubmix` } }),
+    customProvider('my-generic-post', { api_key: 'inference-key', quota: {
+      adapter: 'generic', endpoint: `${quotaBase}/generic-post`, method: 'POST', body: { probe: true },
+      auth: 'header', auth_header: 'X-Custom-Key', auth_prefix: 'Token', api_key: 'separate-quota-key',
+      scale: 0.01, currency: 'JPY', balance: { path: 'result.remaining', label: '剩余额度', currency_path: 'meta.currency' },
+    } }),
+    customProvider('my-generic-query', { api_key: 'inference-key-2', quota: {
+      adapter: 'generic', endpoint: `${quotaBase}/generic-query`, auth: 'query', auth_query: 'api_key', api_key: 'query-secret',
+      balance: { path: 'data.balance', label: '余额', currency: 'USD' },
+    } }),
   ];
   const text = YAML.stringify({
     gateway: { client_keys: ['gw'], data_dir: '/tmp/quota-test' },
@@ -158,7 +189,7 @@ function win(c: QuotaCard, id: string): QuotaWindow {
 
 describe('provider quota adapters normalized into different card types', () => {
   it('returns one card per configured provider, including explicit unsupported/unconfigured states', () => {
-    expect(cards).toHaveLength(16);
+    expect(cards).toHaveLength(27);
     expect(card('mystery').status).toBe('unsupported');
     expect(card('mystery').error).toContain('暂无内置额度适配器');
     expect(card('none-quota').status).toBe('unsupported');
@@ -314,6 +345,107 @@ describe('provider quota adapters normalized into different card types', () => {
     expect(win(c, 'five_hour')).toMatchObject({ label: '5 小时窗口', kind: 'rolling', used: 12, limit: 100, remaining: 88, percent: 12, unit: 'credits', resetsAt: '2026-12-22T06:00:00.000Z', durationSeconds: 18000 });
     expect(win(c, 'weekly')).toMatchObject({ label: '每周窗口', kind: 'weekly', used: 250, limit: 500, remaining: 250, percent: 50, durationSeconds: 604800 });
     expect(quotaRequests.find((r) => r.path === '/generic')?.headers.authorization).toBe('Bearer gen-key');
+  });
+
+  it('normalizes StepFun, Novita, PPIO, Xiaomi MiMo, DeepInfra, ModelScope, Vercel and AIHubMix balance presets', () => {
+    const stepfun = card('stepfun');
+    expect(stepfun).toMatchObject({ status: 'ok', adapter: 'stepfun' });
+    expect(stepfun.data?.balance).toMatchObject({ total: 88.8, currency: 'CNY', label: '账户余额' });
+    expect(stepfun.data?.extras).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: '现金余额', value: 70 }),
+      expect.objectContaining({ label: '代金券余额', value: 18.8 }),
+    ]));
+    expect(quotaRequests.find((r) => r.path === '/stepfun')?.headers.authorization).toBe('Bearer sf-key');
+    expect(card('stepfun-ai').data?.balance).toMatchObject({ total: 45.25, currency: 'USD' });
+
+    const novita = card('novita-ai');
+    expect(novita).toMatchObject({ status: 'ok', adapter: 'novita' });
+    expect(novita.data?.balance?.total).toBeCloseTo(12.345, 6);
+    expect(novita.data?.balance?.currency).toBe('USD');
+    expect(novita.data?.extras).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: '现金余额', value: 10 }),
+      expect.objectContaining({ label: '信用额度', value: 5 }),
+    ]));
+
+    const ppio = card('ppio');
+    expect(ppio).toMatchObject({ status: 'ok', adapter: 'ppio' });
+    expect(ppio.data?.balance).toMatchObject({ total: 88, currency: 'CNY' });
+    expect(ppio.data?.extras).toEqual(expect.arrayContaining([expect.objectContaining({ label: '现金余额', value: 90 })]));
+
+    const mimo = card('xiaomi');
+    expect(mimo).toMatchObject({ status: 'ok', adapter: 'xiaomi-mimo' });
+    expect(mimo.data?.balance).toMatchObject({ total: 30, currency: 'CNY', label: '可用余额' });
+    expect(mimo.data?.extras).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: '现金余额', value: 10 }),
+      expect.objectContaining({ label: '赠送余额', value: 20 }),
+      expect.objectContaining({ label: '冻结金额', value: 2.5 }),
+    ]));
+
+    const deepinfra = card('deepinfra');
+    expect(deepinfra).toMatchObject({ status: 'ok', adapter: 'deepinfra' });
+    // DeepInfra reports funds as a negative stripe_balance.
+    expect(deepinfra.data?.balance).toMatchObject({ total: 42.5, currency: 'USD', label: '可用余额' });
+    expect(deepinfra.data?.extras).toEqual(expect.arrayContaining([expect.objectContaining({ label: '逾期账单', value: 0 })]));
+
+    const modelscope = card('modelscope');
+    expect(modelscope).toMatchObject({ status: 'ok', adapter: 'modelscope' });
+    expect(modelscope.data?.balance).toMatchObject({ total: 1300, currency: '魔粒', label: '可用魔粒' });
+    expect(modelscope.data?.extras).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: '总余额（含冻结）', value: 1500 }),
+      expect.objectContaining({ label: '冻结金额', value: 200 }),
+    ]));
+
+    const vercel = card('vercel');
+    expect(vercel).toMatchObject({ status: 'ok', adapter: 'vercel-ai-gateway' });
+    expect(vercel.data?.balance).toMatchObject({ total: 25.5, currency: 'USD', label: '剩余 Credits' });
+
+    const aihubmix = card('aihubmix');
+    expect(aihubmix).toMatchObject({ status: 'ok', adapter: 'aihubmix', experimental: true });
+    expect(aihubmix.data?.balance).toMatchObject({ total: 12.5, currency: 'USD', label: 'Key 剩余额度' });
+  });
+
+  it('supports custom methods, request bodies, custom auth headers, query credentials, standalone keys and numeric scaling', () => {
+    const post = card('my-generic-post');
+    expect(post).toMatchObject({ status: 'ok', adapter: 'generic' });
+    expect(post.data?.balance).toMatchObject({ total: 12.34, currency: 'JPY', label: '剩余额度' });
+    const postRequest = quotaRequests.filter((r) => r.path === '/generic-post').at(-1)!;
+    expect(postRequest.method).toBe('POST');
+    expect(JSON.parse(postRequest.body)).toEqual({ probe: true });
+    expect(postRequest.headers['x-custom-key']).toBe('Token separate-quota-key');
+    expect(postRequest.headers.authorization).toBeUndefined();
+    expect(String(postRequest.headers['content-type'])).toContain('application/json');
+
+    const query = card('my-generic-query');
+    expect(query).toMatchObject({ status: 'ok', adapter: 'generic' });
+    expect(query.data?.balance).toMatchObject({ total: 66, currency: 'USD', label: '余额' });
+    const queryRequest = quotaRequests.filter((r) => r.path === '/generic-query').at(-1)!;
+    expect(queryRequest.method).toBe('GET');
+    expect(queryRequest.url).toContain('api_key=query-secret');
+    expect(queryRequest.headers.authorization).toBeUndefined();
+  });
+
+  it('previews unsaved quota mappings with live credentials, restores redacted secrets and returns raw JSON for path discovery', async () => {
+    const preview = await service.preview('my-generic', {
+      adapter: 'generic', endpoint: `${quotaBase}/generic`, auth: 'bearer',
+      balance: { path: 'data.balance', currency: 'USD', label: '预演余额' },
+    });
+    expect(preview).toMatchObject({ ok: true, status: 'ok', adapter: 'generic' });
+    expect(preview.data?.balance).toMatchObject({ total: 88.5, currency: 'USD', label: '预演余额' });
+    expect(preview.raw).toMatchObject({ data: { balance: 88.5 } });
+    expect(preview.error).toBeUndefined();
+
+    const restored = await service.preview('my-generic-post', {
+      adapter: 'generic', endpoint: `${quotaBase}/generic-post`, method: 'POST', body: { probe: true },
+      auth: 'header', auth_header: 'X-Custom-Key', api_key: SECRET_SENTINEL,
+      balance: { path: 'result.remaining' },
+    });
+    expect(restored.ok).toBe(true);
+    const restoredRequest = quotaRequests.filter((r) => r.path === '/generic-post').at(-1)!;
+    expect(restoredRequest.headers['x-custom-key']).toBe('Token separate-quota-key');
+
+    const unsupported = await service.preview('mystery', { adapter: 'auto' });
+    expect(unsupported).toMatchObject({ ok: false, status: 'unsupported' });
+    expect(unsupported.error).toContain('没有可用的自动额度适配器');
   });
 
   it('serves cached values within TTL, refreshes on force, and keeps the last good snapshot marked stale on failure', async () => {

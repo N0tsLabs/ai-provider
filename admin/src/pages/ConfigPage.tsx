@@ -4,10 +4,11 @@ import { Icon } from '../icons';
 import { ProviderDialog } from '../components/ProviderDialog';
 import { AliasGroupEditor, type AliasCandidate, type AliasGroupDraft } from '../components/AliasGroupEditor';
 import { ProviderQuota } from '../components/ProviderQuota';
+import { QuotaConfigDialog } from '../components/QuotaConfigDialog';
 import { useToast } from '../components/Toast';
 import { clone, fmtInt, fmtShortTime, isPlainObject, providerPalette } from '../utils';
 
-function ProviderCard({ pc, runtime, quotaCard, onEdit, onToggle, toggling, onDelete }: { pc: any; runtime: any; quotaCard: any; onEdit: () => void; onToggle: () => void; toggling: boolean; onDelete: () => void }) {
+function ProviderCard({ pc, runtime, quotaCard, onEdit, onToggle, toggling, onDelete, onConfigureQuota }: { pc: any; runtime: any; quotaCard: any; onEdit: () => void; onToggle: () => void; toggling: boolean; onDelete: () => void; onConfigureQuota: () => void }) {
   const isCustom = pc.custom === true, id = String(pc.id || ''), name = pc.name || runtime?.name || id;
   const [a, b, text] = providerPalette(id);
   const ov = isPlainObject(pc.overrides) ? pc.overrides : {};
@@ -36,7 +37,7 @@ function ProviderCard({ pc, runtime, quotaCard, onEdit, onToggle, toggling, onDe
       </div>
       <div className="config-provider-models"><div className="config-models-count">{fmtInt(enabledModels.length)} 个已启用模型</div><div className="config-model-chips">{enabledModels.slice(0, 7).map((m) => <span key={m} className="model-chip" title={m}>{m}</span>)}{enabledModels.length > 7 && <span className="model-chip more">+{enabledModels.length - 7}</span>}{enabledModels.length === 0 && <span className="muted" style={{ fontSize: 10.5 }}>保存并配置凭据后即可调用</span>}</div></div>
       <div className="config-provider-actions"><button type="button" className="btn btn-sm" onClick={onEdit}>编辑</button><button type="button" className={`btn btn-sm${disabled ? ' btn-primary' : ' btn-danger-soft'}`} disabled={toggling} onClick={onToggle}>{toggling ? '处理中…' : disabled ? '启用' : '禁用'}</button><button type="button" className="btn btn-sm btn-danger-soft" onClick={onDelete}>删除</button></div>
-      <ProviderQuota card={quotaCard} />
+      <ProviderQuota card={quotaCard} onConfigure={onConfigureQuota} />
     </article>
   );
 }
@@ -91,6 +92,7 @@ export function ConfigPage({ tick }: { tick: number }) {
   const [runtime, setRuntime] = useState<any[]>([]);
   const [viewMode, setViewMode] = useState<'visual' | 'yaml'>('visual');
   const [dialog, setDialog] = useState<{ initial: any | null; nonce: number } | null>(null);
+  const [quotaDialog, setQuotaDialog] = useState<{ initial: any; nonce: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [aliasRows, setAliasRows] = useState<AliasGroupDraft[]>([]);
@@ -140,6 +142,26 @@ export function ConfigPage({ tick }: { tick: number }) {
     catch (e) { toast(`刷新余额失败：${(e as Error).message}`, 'err', 3600); }
     finally { setQuotaBusy(false); }
   }
+  async function saveQuota(id: string, quota: any) {
+    const next = clone(doc);
+    const target = (next.providers || []).find((p: any) => p?.id === id);
+    if (!target) throw new Error(`当前配置中未找到服务商 ${id}，请刷新页面后重试`);
+    if (quota === undefined) {
+      if (isPlainObject(target.overrides)) {
+        delete target.overrides.quota;
+        if (Object.keys(target.overrides).length === 0) delete target.overrides;
+      }
+      delete target.quota;
+    } else {
+      if (!isPlainObject(target.overrides)) target.overrides = {};
+      target.overrides.quota = quota;
+      delete target.quota;
+    }
+    const r = await api('/admin/api/config-document', { method: 'PUT', body: { document: next, expectedVersion: version } });
+    toast(`已保存 ${id} 的额度查询配置并热加载 · v${r.version}`, 'ok', 3200);
+    setQuotaDialog(null);
+    await load();
+  }
   async function saveAliases() {
     if (aliasBusy) return;
     const aliases: Record<string, string[]> = {};
@@ -170,10 +192,11 @@ export function ConfigPage({ tick }: { tick: number }) {
       <section className="card">
         <div className="card-header"><div><div className="card-title"><Icon name="link" /> 已配置的服务商</div><div className="card-sub">每个服务商卡片显示启用状态、当前余额/套餐窗口与本地用量；禁用后立即退出路由和所有模型列表，重新启用即可恢复。</div></div><div className="provider-header-actions"><button type="button" className={`btn btn-sm${quotaBusy ? ' spin' : ''}`} disabled={quotaBusy} onClick={() => void refreshQuota()}><Icon name="refresh" size={14} />刷新余额</button><span className="badge info">配置版本 v{version}</span></div></div>
         {configured.length === 0 ? <div className="config-empty"><div className="empty-state"><div className="empty-icon">＋</div><strong>还没有服务商</strong><p>点击「+ 添加服务商」：选择 models.dev 中的 OpenAI / Anthropic / 第三方服务商，或者添加自定义 vLLM。填好 API 密钥并勾选模型，保存后马上可以请求。</p></div><div style={{ display: 'flex', justifyContent: 'center' }}><button type="button" className="btn btn-primary" onClick={() => setDialog({ initial: null, nonce: ++nonce.current })}>+ 添加第一个服务商</button></div></div>
-          : <div className="config-provider-list">{configured.map((pc: any) => <ProviderCard key={pc.id} pc={pc} runtime={runtimeById.get(pc.id)} quotaCard={(quota?.cards || []).find((c: any) => c.providerId === pc.id)} onEdit={() => setDialog({ initial: pc, nonce: ++nonce.current })} onToggle={() => void toggleProvider(pc.id)} toggling={togglingId === pc.id} onDelete={() => void deleteProvider(pc.id)} />)}</div>}
+          : <div className="config-provider-list">{configured.map((pc: any) => <ProviderCard key={pc.id} pc={pc} runtime={runtimeById.get(pc.id)} quotaCard={(quota?.cards || []).find((c: any) => c.providerId === pc.id)} onEdit={() => setDialog({ initial: pc, nonce: ++nonce.current })} onToggle={() => void toggleProvider(pc.id)} toggling={togglingId === pc.id} onDelete={() => void deleteProvider(pc.id)} onConfigureQuota={() => setQuotaDialog({ initial: pc, nonce: ++nonce.current })} />)}</div>}
       </section>
       {configured.length > 0 && <AliasGroupEditor groups={aliasRows} setGroups={setAliasRows} candidates={aliasCandidates} onSave={() => void saveAliases()} saving={aliasBusy} />}
       {dialog && <ProviderDialog key={`${dialog.nonce}-${dialog.initial?.id || 'new'}`} initial={dialog.initial} catalog={catalog} onClose={() => setDialog(null)} onSaved={(v, message) => { setDialog(null); toast(message, 'ok', 3200); void load(); }} />}
+      {quotaDialog && <QuotaConfigDialog key={`${quotaDialog.nonce}-${quotaDialog.initial.id}`} initial={quotaDialog.initial} onClose={() => setQuotaDialog(null)} onSave={(quota) => saveQuota(quotaDialog.initial.id, quota)} />}
     </>
   );
 }

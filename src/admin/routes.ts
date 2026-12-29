@@ -465,6 +465,17 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
     }
   });
 
+  // Validate an unsaved quota mapping against the provider's live credentials.
+  // Only the authenticated administrator can call this; nothing is persisted.
+  app.post('/admin/api/quota/preview', async (request, reply) => {
+    const body = request.body as { providerId?: unknown; quota?: unknown } | undefined;
+    if (!body || typeof body.providerId !== 'string' || (body.quota !== undefined && (typeof body.quota !== 'object' || body.quota === null || Array.isArray(body.quota)))) {
+      reply.code(400).send({ ok: false, error: '请求体必须包含字符串 providerId，quota 为可选的 JSON 对象。' });
+      return;
+    }
+    return await quota.preview(body.providerId, body.quota);
+  });
+
   // Simple Add Provider flow: verify an upstream credential and read its live
   // /models list before saving anything. Only an authenticated admin can call.
   app.post('/admin/api/provider-probe', async (request, reply) => {

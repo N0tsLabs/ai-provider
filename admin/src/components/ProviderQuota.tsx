@@ -40,14 +40,15 @@ function QuotaWindowRow({ w }: { w: any }) {
 }
 
 /** Balance / subscription quota summary rendered inside each provider card. */
-export function ProviderQuota({ card }: { card: any }) {
-  if (!card) return <div className="provider-quota-panel"><div className="provider-quota-head"><span className="provider-quota-title">余额与套餐额度</span><span className="badge">加载中…</span></div></div>;
+export function ProviderQuota({ card, onConfigure, showFooter = true, previewMode = false }: { card: any; onConfigure?: () => void; showFooter?: boolean; previewMode?: boolean }) {
+  const configureButton = onConfigure ? <button type="button" className="btn btn-sm provider-quota-configure" onClick={onConfigure}>配置查询</button> : null;
+  if (!card) return <div className="provider-quota-panel"><div className="provider-quota-head"><span className="provider-quota-title">余额与套餐额度</span><div className="provider-quota-actions">{configureButton}<span className="badge">加载中…</span></div></div></div>;
   const data = card.data || null;
   const hasData = !!data && (data.balance || data.windows?.length || data.extras?.length || data.plan);
   let badge: any;
   if (card.status === 'ok' && card.stale) badge = <span className="badge warn dot">缓存快照</span>;
-  else if (card.status === 'ok') badge = <span className="badge success dot">已同步</span>;
-  else if (card.status === 'partial') badge = <span className="badge warn dot">部分可用</span>;
+  else if (card.status === 'ok') badge = <span className="badge success dot">{previewMode ? '提取成功' : '已同步'}</span>;
+  else if (card.status === 'partial') badge = <span className="badge warn dot">{previewMode ? '部分提取' : '部分可用'}</span>;
   else if (card.status === 'unsupported') badge = <span className="badge">暂无自动余额查询</span>;
   else if (card.status === 'unconfigured') badge = <span className="badge">未配置额度凭据</span>;
   else badge = <span className="badge danger dot">查询失败</span>;
@@ -57,7 +58,7 @@ export function ProviderQuota({ card }: { card: any }) {
   return <section className="provider-quota-panel" aria-label={`${card.providerName || card.providerId} 余额与套餐额度`}>
     <div className="provider-quota-head">
       <div className="provider-quota-heading"><span className="provider-quota-title">余额与套餐额度</span>{badge}{card.fetchedAt && <span className="provider-quota-time" title={fmtDateTime(card.fetchedAt)}>{relativeTime(Date.parse(card.fetchedAt))}更新</span>}</div>
-      <span className="provider-quota-source" title={card.source || card.adapter || ''}>{card.source || card.adapter || ''}</span>
+      <div className="provider-quota-actions">{configureButton}<span className="provider-quota-source" title={card.source || card.adapter || ''}>{card.source || card.adapter || ''}</span></div>
     </div>
     {hasData && <div className="quota-body provider-quota-body">
       {(planName || plan?.status || plan?.renewsAt) && <div className="quota-plan-row">{planName && <span className="quota-plan">{planName}</span>}{plan?.status && <span className={`badge ${/active|trialing|ok/i.test(plan.status) ? 'success' : 'warn'}`}>{statusText(plan.status)}</span>}{plan?.renewsAt && <span className="muted" style={{ fontSize: 10.5 }}>续期 {new Date(plan.renewsAt).toLocaleDateString('zh-CN')}</span>}</div>}
@@ -74,9 +75,9 @@ export function ProviderQuota({ card }: { card: any }) {
       })}</div>}
     </div>}
     {card.error && <div className={`provider-quota-error${card.status === 'error' && !hasData ? ' bad' : ''}`}>{card.status === 'unsupported' ? 'i' : '!'} {card.error}</div>}
-    <div className="provider-quota-foot">
+    {showFooter && <div className="provider-quota-foot">
       <span>本网关近 24 小时：{fmtInt(local.requests)} 次请求 · {fmtTokens(local.tokens)} 个令牌 · 估算 {fmtCost(local.costUsd)}</span>
       <span title={card.fetchedAt ? `获取于 ${fmtDateTime(card.fetchedAt)} · 耗时 ${fmtDuration(card.durationMs)}` : ''}>{card.experimental ? '实验性接口 · ' : ''}{card.fetchedAt ? relativeTime(Date.parse(card.fetchedAt)) : '仅本地统计'}</span>
-    </div>
+    </div>}
   </section>;
 }

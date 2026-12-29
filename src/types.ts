@@ -96,10 +96,23 @@ export interface QuotaWindowConfig {
 export interface QuotaConfig {
   adapter?: string;
   endpoint?: string;
+  method?: string;
+  body?: unknown;
+  content_type?: string;
   headers?: Record<string, string>;
-  auth?: AuthStyle;
+  auth?: AuthStyle | 'header' | 'query';
+  /** Header name when auth is "header" (default X-API-Key). */
+  auth_header?: string;
+  /** Optional prefix for bearer / x-api-key / header auth (e.g. "Token"). */
+  auth_prefix?: string;
+  /** Query parameter name when auth is "query" (default key). */
+  auth_query?: string;
+  /** Dedicated read-only credential; falls back to the provider key when empty. */
+  api_key?: string;
   currency?: string;
   timeout_ms?: number;
+  /** Multiply raw numeric values by this factor (e.g. 0.0001 for 1/10000 units). */
+  scale?: number;
   balance?: {
     path: string;
     label?: string;

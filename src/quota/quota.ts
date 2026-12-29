@@ -2,6 +2,7 @@ import type { ProviderRuntime, RouterState } from '../providers/router.js';
 import { quotaToken } from '../providers/auth.js';
 import { redactSecrets } from '../protocols/errors.js';
 import { GatewayDatabase } from '../storage/database.js';
+import { SECRET_SENTINEL } from '../config/config.js';
 
 export interface QuotaWindow {
   id: string;
@@ -872,6 +873,126 @@ async function adapterCommandCode(runtime: ProviderRuntime, cfg: QuotaConfigLike
   };
 }
 
+function presetExtras(root: Record<string, unknown> | null, fields: Array<[string, string]>, unit: string, factor = 1): QuotaExtra[] {
+  const extras: QuotaExtra[] = [];
+  for (const [label, field] of fields) {
+    const raw = num(root?.[field]);
+    if (raw === null) continue;
+    extras.push({ label, value: factor === 1 ? raw : round(raw * factor, 8), unit });
+  }
+  return extras;
+}
+
+async function adapterStepFun(runtime: ProviderRuntime, cfg: QuotaConfigLike, token: string | null, fetchImpl: typeof fetch, timeoutMs: number): Promise<QuotaData> {
+  const global = runtime.id === 'stepfun-ai' || (runtime.baseUrl ?? '').toLowerCase().includes('api.stepfun.ai');
+  const url = str(cfg.endpoint) ?? (global ? 'https://api.stepfun.ai/v1/accounts' : 'https://api.stepfun.com/v1/accounts');
+  const body = await httpJson(fetchImpl, url, { headers: { ...authHeaders(cfg.auth, token), ...(cfg.headers ?? {}) }, timeoutMs });
+  const root = isObj(body) ? body : null;
+  const total = num(root?.balance);
+  if (total === null) throw new Error('StepFun /v1/accounts 响应中没有 balance 余额字段');
+  const currency = global ? 'USD' : 'CNY';
+  const extras = presetExtras(root, [['现金余额', 'total_cash_balance'], ['代金券余额', 'total_voucher_balance']], currency);
+  return { balance: { total, currency, label: '账户余额' }, windows: [], ...(extras.length ? { extras } : {}) };
+}
+
+async function adapterNovita(runtime: ProviderRuntime, cfg: QuotaConfigLike, token: string | null, fetchImpl: typeof fetch, timeoutMs: number): Promise<QuotaData> {
+  const url = str(cfg.endpoint) ?? 'https://api.novita.ai/openapi/v1/billing/balance/detail';
+  const body = await httpJson(fetchImpl, url, { headers: { ...authHeaders(cfg.auth, token), ...(cfg.headers ?? {}) }, timeoutMs });
+  const root = isObj(body) ? body : null;
+  const raw = num(root?.availableBalance);
+  if (raw === null) throw new Error('Novita 余额响应中没有 availableBalance 字段');
+  const factor = 1 / 10_000;
+  const extras = presetExtras(root, [['现金余额', 'cashBalance'], ['信用额度', 'creditLimit'], ['待结算金额', 'pendingCharges'], ['未结账单', 'outstandingInvoices']], 'USD', factor);
+  return {
+    balance: { total: round(raw * factor, 8), currency: 'USD', label: '可用余额' },
+    windows: [],
+    ...(extras.length ? { extras } : {}),
+  };
+}
+
+async function adapterPpio(runtime: ProviderRuntime, cfg: QuotaConfigLike, token: string | null, fetchImpl: typeof fetch, timeoutMs: number): Promise<QuotaData> {
+  const url = str(cfg.endpoint) ?? 'https://api.ppio.com/openapi/v1/billing/balance/detail';
+  const body = await httpJson(fetchImpl, url, { headers: { ...authHeaders(cfg.auth, token), ...(cfg.headers ?? {}) }, timeoutMs });
+  const root = isObj(body) ? body : null;
+  const raw = num(root?.availableBalance);
+  if (raw === null) throw new Error('PPIO 余额响应中没有 availableBalance 字段');
+  const factor = 1 / 10_000;
+  const extras = presetExtras(root, [['现金余额', 'cashBalance'], ['信用额度', 'creditLimit'], ['待结算金额', 'pendingCharges']], 'CNY', factor);
+  return {
+    balance: { total: round(raw * factor, 8), currency: 'CNY', label: '可用余额' },
+    windows: [],
+    ...(extras.length ? { extras } : {}),
+  };
+}
+
+async function adapterXiaomiMimo(runtime: ProviderRuntime, cfg: QuotaConfigLike, token: string | null, fetchImpl: typeof fetch, timeoutMs: number): Promise<QuotaData> {
+  const url = str(cfg.endpoint) ?? 'https://api.xiaomimimo.com/v1/platform/balance';
+  const body = await httpJson(fetchImpl, url, { headers: { ...authHeaders(cfg.auth, token), ...(cfg.headers ?? {}) }, timeoutMs });
+  const infos = isObj(body) && Array.isArray(body.balance_infos) ? body.balance_infos : [];
+  const info = infos.find((entry): entry is Record<string, unknown> => isObj(entry));
+  const totalRaw = num(info?.total_available);
+  if (!info || totalRaw === null) throw new Error('小米 MiMo 余额响应中没有 balance_infos[].total_available 字段');
+  const frozen = num(info.frozen_balance) ?? 0;
+  const currency = str(info.currency) ?? 'CNY';
+  const extras: QuotaExtra[] = [];
+  for (const [label, field] of [['现金余额', 'cash_balance'], ['赠送余额', 'gift_balance'], ['冻结金额', 'frozen_balance'], ['信用额度', 'credit_limit']] as Array<[string, string]>) {
+    const value = num(info[field]);
+    if (value !== null) extras.push({ label, value, unit: currency });
+  }
+  return {
+    balance: { total: round(totalRaw - frozen, 8), currency, label: '可用余额' },
+    windows: [],
+    ...(extras.length ? { extras } : {}),
+  };
+}
+
+async function adapterDeepInfra(runtime: ProviderRuntime, cfg: QuotaConfigLike, token: string | null, fetchImpl: typeof fetch, timeoutMs: number): Promise<QuotaData> {
+  const url = str(cfg.endpoint) ?? 'https://api.deepinfra.com/v1/me?checklist=true';
+  const body = await httpJson(fetchImpl, url, { headers: { ...authHeaders(cfg.auth, token), ...(cfg.headers ?? {}) }, timeoutMs });
+  const checklist = isObj(body) && isObj(body.checklist) ? body.checklist : null;
+  const stripeBalance = num(checklist?.stripe_balance);
+  if (stripeBalance === null) {
+    throw new Error('DeepInfra /v1/me 响应中没有 checklist.stripe_balance；请确认该 Key 具有 account:read 权限');
+  }
+  // DeepInfra documents the sign as inverted: negative means funds ready to spend.
+  const available = Object.is(-stripeBalance, -0) ? 0 : -stripeBalance;
+  const extras = presetExtras(checklist, [['逾期账单', 'overdue_invoices']], 'USD');
+  return { balance: { total: round(available, 8), currency: 'USD', label: '可用余额' }, windows: [], ...(extras.length ? { extras } : {}) };
+}
+
+async function adapterModelScope(runtime: ProviderRuntime, cfg: QuotaConfigLike, token: string | null, fetchImpl: typeof fetch, timeoutMs: number): Promise<QuotaData> {
+  const global = runtime.id.endsWith('-global')
+    || (runtime.baseUrl ?? '').toLowerCase().includes('modelscope.ai')
+    || (runtime.catalogProvider?.defaultBaseUrls.openai ?? '').toLowerCase().includes('modelscope.ai');
+  const url = str(cfg.endpoint) ?? (global ? 'https://modelscope.ai/openapi/v1/magicubes/balance' : 'https://modelscope.cn/openapi/v1/magicubes/balance');
+  const body = await httpJson(fetchImpl, url, { headers: { ...authHeaders(cfg.auth, token), ...(cfg.headers ?? {}) }, timeoutMs });
+  const data = isObj(body) && isObj(body.data) ? body.data : null;
+  const available = num(data?.available_balance);
+  if (available === null) throw new Error('ModelScope 余额响应中没有 data.available_balance 字段');
+  const unit = global ? 'Magicubes' : '魔粒';
+  const extras = presetExtras(data, [['总余额（含冻结）', 'total_balance'], ['冻结金额', 'frozen_amount']], unit);
+  return { balance: { total: available, currency: unit, label: `可用${unit}` }, windows: [], ...(extras.length ? { extras } : {}) };
+}
+
+async function adapterVercelGateway(runtime: ProviderRuntime, cfg: QuotaConfigLike, token: string | null, fetchImpl: typeof fetch, timeoutMs: number): Promise<QuotaData> {
+  const url = str(cfg.endpoint) ?? 'https://ai-gateway.vercel.sh/v1/credits';
+  const body = await httpJson(fetchImpl, url, { headers: { ...authHeaders(cfg.auth, token), ...(cfg.headers ?? {}) }, timeoutMs });
+  const balance = isObj(body) ? num(body.balance) : null;
+  if (balance === null) throw new Error('Vercel AI Gateway /v1/credits 响应中没有 balance 字段');
+  return { balance: { total: balance, currency: 'USD', label: '剩余 Credits' }, windows: [] };
+}
+
+async function adapterAiHubMix(runtime: ProviderRuntime, cfg: QuotaConfigLike, token: string | null, fetchImpl: typeof fetch, timeoutMs: number): Promise<QuotaData> {
+  const url = str(cfg.endpoint) ?? 'https://aihubmix.com/dashboard/billing/remain';
+  const body = await httpJson(fetchImpl, url, { headers: { ...authHeaders(cfg.auth, token), ...(cfg.headers ?? {}) }, timeoutMs });
+  const remaining = isObj(body) ? num(body.total_usage) : null;
+  if (remaining === null) throw new Error('AIHubMix 余额响应中没有 total_usage（Key 剩余额度）字段');
+  if (remaining < 0 || remaining >= 100_000_000) {
+    throw new Error('AIHubMix 该 Key 未设置额度上限，无法从 Key 查询账户余额；请在 AIHubMix 控制台给此 Key 设置限额，或改用自定义查询配置其他接口。');
+  }
+  return { balance: { total: remaining, currency: 'USD', label: 'Key 剩余额度' }, windows: [] };
+}
+
 function getPath(root: unknown, path: string): unknown {
   const tokens = path.replace(/^\$\.?/, '').replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean);
   let current: unknown = root;
@@ -888,13 +1009,64 @@ function getPath(root: unknown, path: string): unknown {
   return current;
 }
 
-async function adapterGeneric(runtime: ProviderRuntime, cfg: QuotaConfigLike, token: string | null, fetchImpl: typeof fetch, timeoutMs: number): Promise<QuotaData> {
+function genericAuthRequest(url: string, cfg: QuotaConfigLike, token: string | null): { url: string; headers: Record<string, string> } {
+  const style = (str(cfg.auth) ?? 'bearer').toLowerCase();
+  const headers: Record<string, string> = {};
+  if (style === 'none') return { url, headers };
+  const credential = str(cfg.api_key) ?? token;
+  if (!credential) {
+    throw new UnsupportedQuota('缺少额度查询凭据：请在自定义查询中填写独立凭据，或先配置服务商 API Key；无鉴权接口请把认证方式设为「无鉴权」。');
+  }
+  const prefix = str(cfg.auth_prefix);
+  if (style === 'bearer') {
+    headers.Authorization = `${prefix ?? 'Bearer'} ${credential}`;
+  } else if (style === 'raw') {
+    headers.Authorization = credential;
+  } else if (style === 'x-api-key') {
+    headers['x-api-key'] = prefix ? `${prefix} ${credential}` : credential;
+  } else if (style === 'header') {
+    headers[str(cfg.auth_header) ?? 'X-API-Key'] = prefix ? `${prefix} ${credential}` : credential;
+  } else if (style === 'query') {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error('额度查询地址不是合法的 URL，应以 http:// 或 https:// 开头');
+    }
+    parsed.searchParams.set(str(cfg.auth_query) ?? 'key', credential);
+    url = parsed.toString();
+  } else {
+    throw new Error(`不支持的认证方式 "${style}"；可用 bearer、x-api-key、raw、header、query、none`);
+  }
+  return { url, headers };
+}
+
+async function adapterGeneric(runtime: ProviderRuntime, cfg: QuotaConfigLike, token: string | null, fetchImpl: typeof fetch, timeoutMs: number, captureRaw?: (body: unknown) => void): Promise<QuotaData> {
   const url = str(cfg.endpoint);
   if (!url) throw new Error('generic 额度适配器需要在 quota.endpoint 配置 JSON 接口地址');
-  let body: unknown = await httpJson(fetchImpl, url, {
-    headers: { ...authHeaders(cfg.auth, token), ...(cfg.headers ?? {}) },
+  const method = (str(cfg.method) ?? 'GET').toUpperCase();
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    throw new Error(`不支持的请求方式 "${method}"；请使用 GET、POST、PUT、PATCH 或 DELETE`);
+  }
+  const auth = genericAuthRequest(url, cfg, token);
+  const headers: Record<string, string> = { ...auth.headers, ...(cfg.headers ?? {}) };
+  let requestBody: string | undefined;
+  if (cfg.body !== undefined && cfg.body !== null && cfg.body !== '') {
+    if (method === 'GET' || method === 'DELETE') throw new Error(`${method} 请求不能携带请求体；请把请求方式改为 POST 或 PUT`);
+    requestBody = typeof cfg.body === 'string' ? cfg.body : JSON.stringify(cfg.body);
+    if (!Object.keys(headers).some((key) => key.toLowerCase() === 'content-type')) {
+      headers['Content-Type'] = str(cfg.content_type) ?? 'application/json';
+    }
+  }
+  const body: unknown = await httpJson(fetchImpl, auth.url, {
+    method,
+    headers,
+    ...(requestBody !== undefined ? { body: requestBody } : {}),
     timeoutMs,
   });
+  captureRaw?.(body);
+  const factor = num(cfg.scale) ?? 1;
+  const scaled = (value: number): number => (factor === 1 ? value : round(value * factor, 8));
   const windows: QuotaWindow[] = [];
   for (const raw of cfg.windows ?? []) {
     if (!isObj(raw)) continue;
@@ -903,13 +1075,15 @@ async function adapterGeneric(runtime: ProviderRuntime, cfg: QuotaConfigLike, to
     const path = str(raw.path);
     if (!id || !path) continue;
     const rawValue = getPath(body, path);
-    const value = num(rawValue);
+    let value = num(rawValue);
     if (value === null) continue; // Do not invent a zero when an optional window is absent.
     const unit = str(raw.unit) ?? (num(raw.limit) !== undefined || str(raw.limit_path) ? 'count' : 'percent');
+    if (unit !== 'percent') value = scaled(value);
     const meta = keyMeta(str(raw.kind) ?? id);
     let limit: number | null = null;
     if (raw.limit !== undefined) limit = num(raw.limit);
     if (limit === null && str(raw.limit_path)) limit = num(getPath(body, str(raw.limit_path)!));
+    if (limit !== null && unit !== 'percent') limit = scaled(limit);
     if (limit === null && unit === 'percent') limit = 100;
     const percent = unit === 'percent' && limit === 100 && !str(raw.limit_path) && raw.limit === undefined
       ? clampPercent(value)
@@ -934,8 +1108,9 @@ async function adapterGeneric(runtime: ProviderRuntime, cfg: QuotaConfigLike, to
   }
   let balance: QuotaBalance | null = null;
   if (cfg.balance && typeof cfg.balance.path === 'string') {
-    const total = num(getPath(body, cfg.balance.path));
+    let total = num(getPath(body, cfg.balance.path));
     if (total !== null) {
+      total = scaled(total);
       const currency = (cfg.balance.currency_path ? str(getPath(body, cfg.balance.currency_path)) : null)
         ?? str(cfg.balance.currency) ?? str(cfg.currency) ?? 'USD';
       balance = { total, currency, label: str(cfg.balance.label) ?? '余额' };
@@ -944,7 +1119,8 @@ async function adapterGeneric(runtime: ProviderRuntime, cfg: QuotaConfigLike, to
   const extras: QuotaExtra[] = [];
   if (cfg.balance && isObj(cfg.balance.breakdown)) {
     for (const [label, path] of Object.entries(cfg.balance.breakdown)) {
-      const v = num(getPath(body, String(path)));
+      let v = num(getPath(body, String(path)));
+      if (v !== null) v = scaled(v);
       if (v !== null) extras.push({ label, value: v, unit: balance?.currency ?? str(cfg.currency) ?? 'USD' });
     }
   }
@@ -979,6 +1155,17 @@ function autoAdapter(providerId: string): string | null {
     'minimax-cn': 'minimax',
     'minimax-coding-plan': 'minimax',
     'minimax-cn-coding-plan': 'minimax',
+    'stepfun': 'stepfun',
+    'stepfun-ai': 'stepfun',
+    'novita-ai': 'novita',
+    novita: 'novita',
+    ppio: 'ppio',
+    ppinfra: 'ppio',
+    xiaomi: 'xiaomi-mimo',
+    modelscope: 'modelscope',
+    vercel: 'vercel-ai-gateway',
+    aihubmix: 'aihubmix',
+    deepinfra: 'deepinfra',
   };
   if (providerId.startsWith('xiaomi-token-plan')) return 'xiaomi-token-plan';
   return map[providerId] ?? null;
@@ -998,6 +1185,13 @@ function normalizeAdapterName(value: string | undefined): string | null {
     'zai-coding': 'zai-coding', 'glm-coding': 'zai-coding', 'zai-balance': 'zai-balance',
     kimi: 'kimi-coding', 'kimi-coding': 'kimi-coding', minimax: 'minimax',
     'xiaomi-token-plan': 'xiaomi-token-plan', xiaomi: 'xiaomi-token-plan',
+    'xiaomi-mimo': 'xiaomi-mimo', 'xiaomi-balance': 'xiaomi-mimo', mimo: 'xiaomi-mimo',
+    stepfun: 'stepfun', 'stepfun-ai': 'stepfun',
+    novita: 'novita', 'novita-ai': 'novita',
+    ppio: 'ppio', ppinfra: 'ppio',
+    modelscope: 'modelscope', 'model-scope': 'modelscope',
+    vercel: 'vercel-ai-gateway', 'vercel-ai-gateway': 'vercel-ai-gateway', 'ai-gateway': 'vercel-ai-gateway',
+    aihubmix: 'aihubmix', deepinfra: 'deepinfra',
     generic: 'generic', 'generic-http': 'generic', custom: 'generic',
     none: 'none', disabled: 'none', unsupported: 'none',
   };
@@ -1018,6 +1212,14 @@ const ADAPTER_INFO: Record<string, { source: string; experimental?: boolean; nee
   'kimi-coding': { source: 'Kimi For Coding /usages', needsToken: true },
   minimax: { source: 'MiniMax /v1/token_plan/remains', needsToken: true },
   'xiaomi-token-plan': { source: 'Xiaomi MiMo token plan', needsToken: true },
+  'xiaomi-mimo': { source: 'Xiaomi MiMo /v1/platform/balance', needsToken: true },
+  stepfun: { source: 'StepFun /v1/accounts', needsToken: true },
+  novita: { source: 'Novita AI /openapi/v1/billing/balance/detail', needsToken: true },
+  ppio: { source: 'PPIO /openapi/v1/billing/balance/detail', needsToken: true },
+  deepinfra: { source: 'DeepInfra /v1/me · checklist.stripe_balance', needsToken: true },
+  modelscope: { source: 'ModelScope /openapi/v1/magicubes/balance', needsToken: true },
+  'vercel-ai-gateway': { source: 'Vercel AI Gateway /v1/credits', needsToken: true },
+  aihubmix: { source: 'AIHubMix /dashboard/billing/remain（实验性）', experimental: true, needsToken: true },
   generic: { source: 'Custom JSON quota mapping', needsToken: false },
 };
 
@@ -1029,6 +1231,11 @@ interface InMemoryCacheEntry {
 export class QuotaService {
   private readonly cache = new Map<string, InMemoryCacheEntry>();
   private readonly inflight = new Map<string, Promise<QuotaResult>>();
+  // A config change invalidates even persisted snapshots. Entries older than
+  // this timestamp are still available as a stale fallback on failure, but
+  // must not satisfy the TTL of the very next read.
+  private cacheFloor = 0;
+  private readonly providerCacheFloors = new Map<string, number>();
   private readonly fetchImpl: typeof fetch;
   private readonly getRouter: () => RouterState;
   private readonly db: GatewayDatabase;
@@ -1046,8 +1253,13 @@ export class QuotaService {
   }
 
   invalidate(providerId?: string): void {
-    if (providerId) this.cache.delete(providerId);
-    else this.cache.clear();
+    if (providerId) {
+      this.cache.delete(providerId);
+      this.providerCacheFloors.set(providerId, Date.now());
+    } else {
+      this.cache.clear();
+      this.cacheFloor = Date.now();
+    }
   }
 
   private adapterFor(provider: ProviderRuntime): string | null {
@@ -1081,6 +1293,38 @@ export class QuotaService {
     return entry;
   }
 
+  private async dispatchAdapter(provider: ProviderRuntime, adapter: string, cfg: QuotaConfigLike, token: string | null, captureRaw?: (body: unknown) => void): Promise<QuotaData> {
+    const timeoutMs = num(cfg.timeout_ms) ?? 15_000;
+    const auth = cfg.auth ?? (adapter === 'zai-coding' || adapter === 'zai-balance'
+      ? (provider.id === 'zhipuai' || provider.id === 'zhipuai-coding-plan' ? 'raw' : (adapter === 'zai-balance' ? 'bearer' : 'raw'))
+      : 'bearer');
+    switch (adapter) {
+      case 'opencode': return adapterOpenCode(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'anthropic-oauth': return adapterAnthropicOAuth(provider, cfg, this.fetchImpl, timeoutMs);
+      case 'openai-codex': return adapterCodex(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'github-copilot': return adapterGithubCopilot(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'openrouter': return adapterOpenRouter(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'deepseek': return adapterDeepSeek(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'moonshot': return adapterMoonshot(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'zai-coding': return adapterZaiCoding(provider, { ...cfg, auth }, token, this.fetchImpl, timeoutMs);
+      case 'zai-balance': return adapterZaiBalance(provider, { ...cfg, auth }, token, this.fetchImpl, timeoutMs);
+      case 'kimi-coding': return adapterKimi(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'minimax': return adapterMiniMax(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'xiaomi-token-plan': return adapterXiaomiTokenPlan(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'xiaomi-mimo': return adapterXiaomiMimo(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'stepfun': return adapterStepFun(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'novita': return adapterNovita(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'ppio': return adapterPpio(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'deepinfra': return adapterDeepInfra(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'modelscope': return adapterModelScope(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'vercel-ai-gateway': return adapterVercelGateway(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'aihubmix': return adapterAiHubMix(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'commandcode': return adapterCommandCode(provider, cfg, token, this.fetchImpl, timeoutMs);
+      case 'generic': return adapterGeneric(provider, cfg, token, this.fetchImpl, timeoutMs, captureRaw);
+      default: throw new UnsupportedQuota(`Unsupported quota adapter ${adapter}`);
+    }
+  }
+
   private async runProvider(provider: ProviderRuntime, adapter: string, cfg: QuotaConfigLike, start: number): Promise<QuotaResult> {
     const info = ADAPTER_INFO[adapter];
     if (!info) {
@@ -1090,9 +1334,6 @@ export class QuotaService {
       };
     }
     const token = quotaToken(provider.credentials);
-    const auth = cfg.auth ?? (adapter === 'zai-coding' || adapter === 'zai-balance'
-      ? (provider.id === 'zhipuai' || provider.id === 'zhipuai-coding-plan' ? 'raw' : (adapter === 'zai-balance' ? 'bearer' : 'raw'))
-      : 'bearer');
     if (info.needsToken && !token) {
       return {
         status: 'unconfigured', adapter, source: info.source, experimental: info.experimental,
@@ -1106,26 +1347,8 @@ export class QuotaService {
         error: 'generic 额度适配器需要配置 overrides.quota.endpoint',
       };
     }
-    const timeoutMs = num(cfg.timeout_ms) ?? 15_000;
     try {
-      let data: QuotaData;
-      switch (adapter) {
-        case 'opencode': data = await adapterOpenCode(provider, cfg, token, this.fetchImpl, timeoutMs); break;
-        case 'anthropic-oauth': data = await adapterAnthropicOAuth(provider, cfg, this.fetchImpl, timeoutMs); break;
-        case 'openai-codex': data = await adapterCodex(provider, cfg, token, this.fetchImpl, timeoutMs); break;
-        case 'github-copilot': data = await adapterGithubCopilot(provider, cfg, token, this.fetchImpl, timeoutMs); break;
-        case 'openrouter': data = await adapterOpenRouter(provider, cfg, token, this.fetchImpl, timeoutMs); break;
-        case 'deepseek': data = await adapterDeepSeek(provider, cfg, token, this.fetchImpl, timeoutMs); break;
-        case 'moonshot': data = await adapterMoonshot(provider, cfg, token, this.fetchImpl, timeoutMs); break;
-        case 'zai-coding': data = await adapterZaiCoding(provider, { ...cfg, auth }, token, this.fetchImpl, timeoutMs); break;
-        case 'zai-balance': data = await adapterZaiBalance(provider, { ...cfg, auth }, token, this.fetchImpl, timeoutMs); break;
-        case 'kimi-coding': data = await adapterKimi(provider, cfg, token, this.fetchImpl, timeoutMs); break;
-        case 'minimax': data = await adapterMiniMax(provider, cfg, token, this.fetchImpl, timeoutMs); break;
-        case 'xiaomi-token-plan': data = await adapterXiaomiTokenPlan(provider, cfg, token, this.fetchImpl, timeoutMs); break;
-        case 'commandcode': data = await adapterCommandCode(provider, cfg, token, this.fetchImpl, timeoutMs); break;
-        case 'generic': data = await adapterGeneric(provider, cfg, token, this.fetchImpl, timeoutMs); break;
-        default: throw new UnsupportedQuota(`Unsupported quota adapter ${adapter}`);
-      }
+      const data = await this.dispatchAdapter(provider, adapter, cfg, token);
       const status: QuotaResult['status'] = data.windows.length === 0 && !data.balance && !(data.extras && data.extras.length > 0) ? 'partial' : 'ok';
       const result: QuotaResult = {
         status, adapter, source: info.source, ...(info.experimental ? { experimental: true } : {}),
@@ -1172,6 +1395,82 @@ export class QuotaService {
     }
   }
 
+  /**
+   * Dry-run an unsaved quota mapping against the provider's credentials. No
+   * cache or database snapshot is written; the raw response is returned for
+   * path discovery (truncated when very large).
+   */
+  async preview(providerId: string, draft?: unknown): Promise<{
+    ok: boolean;
+    status: QuotaResult['status'];
+    adapter: string | null;
+    source?: string;
+    experimental?: boolean;
+    data?: QuotaData;
+    error?: string;
+    raw?: unknown;
+    durationMs: number;
+  }> {
+    const start = Date.now();
+    const provider = this.getRouter().providers.get(providerId);
+    if (!provider) return { ok: false, status: 'unsupported', adapter: null, error: `未找到服务商 "${providerId}"`, durationMs: 0 };
+    const saved = provider.quotaConfig ?? {};
+    const incoming = isObj(draft) ? draft : {};
+    const cfg = { ...saved, ...incoming } as QuotaConfigLike;
+    if (cfg.api_key === SECRET_SENTINEL) {
+      if (str(saved.api_key)) cfg.api_key = saved.api_key;
+      else delete cfg.api_key;
+    }
+    const explicit = normalizeAdapterName(str(cfg.adapter) ?? undefined);
+    const adapter = explicit === 'none' ? 'none' : (explicit ?? autoAdapter(provider.id));
+    if (!adapter || adapter === 'none') {
+      return { ok: false, status: 'unsupported', adapter: null, error: '该服务商没有可用的自动额度适配器；可以切换到「自定义 JSON 接口」或「关闭查询」。', durationMs: Date.now() - start };
+    }
+    const info = ADAPTER_INFO[adapter];
+    if (!info) return { ok: false, status: 'unsupported', adapter, error: `未知的额度适配器 "${adapter}"`, durationMs: Date.now() - start };
+    const token = quotaToken(provider.credentials);
+    if (info.needsToken && !token) {
+      return { ok: false, status: 'unconfigured', adapter, source: info.source, experimental: info.experimental, error: '未配置可用于查询额度的凭据（api_key 或 access_token）', durationMs: Date.now() - start };
+    }
+    let raw: unknown;
+    try {
+      const data = await this.dispatchAdapter(provider, adapter, cfg, token, (body) => { raw = body; });
+      const status: QuotaResult['status'] = data.windows.length === 0 && !data.balance && !(data.extras && data.extras.length > 0) ? 'partial' : 'ok';
+      let rawPreview: unknown;
+      if (raw !== undefined) {
+        try {
+          const text = JSON.stringify(raw);
+          rawPreview = text.length > 40_000
+            ? { truncated: true, bytes: text.length, topLevelKeys: isObj(raw) ? Object.keys(raw) : [] }
+            : raw;
+        } catch {
+          rawPreview = undefined;
+        }
+      }
+      return {
+        ok: status === 'ok',
+        status,
+        adapter,
+        source: info.source,
+        ...(info.experimental ? { experimental: true } : {}),
+        data,
+        ...(rawPreview !== undefined ? { raw: rawPreview } : {}),
+        durationMs: Date.now() - start,
+      };
+    } catch (error) {
+      const unsupported = error instanceof UnsupportedQuota || error instanceof OptionalAdapterUnavailable;
+      return {
+        ok: false,
+        status: unsupported ? 'unsupported' : 'error',
+        adapter,
+        source: info.source,
+        ...(info.experimental ? { experimental: true } : {}),
+        error: redactSecrets(error instanceof Error ? error.message : String(error)),
+        durationMs: Date.now() - start,
+      };
+    }
+  }
+
   private async getProviderCard(provider: ProviderRuntime, force: boolean): Promise<QuotaResult> {
     const start = Date.now();
     const explicit = normalizeAdapterName(str(provider.quotaConfig?.adapter) ?? undefined);
@@ -1202,7 +1501,8 @@ export class QuotaService {
       };
     }
     const existing = this.cached(provider.id);
-    if (!force && existing && Date.now() - existing.fetchedAt < this.ttlMs) return existing.result;
+    const floor = this.providerCacheFloors.get(provider.id) ?? this.cacheFloor;
+    if (!force && existing && existing.fetchedAt >= floor && Date.now() - existing.fetchedAt < this.ttlMs) return existing.result;
     const running = this.inflight.get(provider.id);
     if (running) return running;
     const task = this.runProvider(provider, adapter, cfg, start).finally(() => {
