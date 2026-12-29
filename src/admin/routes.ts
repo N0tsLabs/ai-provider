@@ -298,6 +298,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
         id: provider.id,
         name: provider.name,
         custom: provider.custom,
+        disabled: provider.disabled,
         ready: provider.ready,
         issues: provider.issues,
         credentialConfigured: provider.credentialConfigured,

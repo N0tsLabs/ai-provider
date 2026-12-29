@@ -26,6 +26,7 @@ export interface ProviderRuntime {
   id: string;
   name: string;
   custom: boolean;
+  disabled: boolean;
   config: ProviderConfig;
   priority: number;
   weight: number;
@@ -257,6 +258,7 @@ function buildProviderRuntime(config: ProviderConfig, catalogProvider: CatalogPr
     id: config.id,
     name: config.name ?? sourceProvider?.name ?? config.id,
     custom,
+    disabled: config.disabled === true,
     config,
     priority: config.priority ?? 0,
     weight: config.weight ?? 1,
@@ -273,7 +275,7 @@ function buildProviderRuntime(config: ProviderConfig, catalogProvider: CatalogPr
     quotaConfig,
     models,
     allModels,
-    ready: blockingIssues.length === 0 && credentialConfigured,
+    ready: blockingIssues.length === 0 && credentialConfigured && config.disabled !== true,
     issues,
     credentialConfigured,
     catalogProvider: sourceProvider,

@@ -3,16 +3,18 @@ import { api } from '../api';
 import { Icon } from '../icons';
 import { ProviderDialog } from '../components/ProviderDialog';
 import { AliasGroupEditor, type AliasCandidate, type AliasGroupDraft } from '../components/AliasGroupEditor';
+import { ProviderQuota } from '../components/ProviderQuota';
 import { useToast } from '../components/Toast';
 import { clone, fmtInt, fmtShortTime, isPlainObject, providerPalette } from '../utils';
 
-function ProviderCard({ pc, runtime, onEdit, onDelete }: { pc: any; runtime: any; onEdit: () => void; onDelete: () => void }) {
+function ProviderCard({ pc, runtime, quotaCard, onEdit, onToggle, toggling, onDelete }: { pc: any; runtime: any; quotaCard: any; onEdit: () => void; onToggle: () => void; toggling: boolean; onDelete: () => void }) {
   const isCustom = pc.custom === true, id = String(pc.id || ''), name = pc.name || runtime?.name || id;
   const [a, b, text] = providerPalette(id);
   const ov = isPlainObject(pc.overrides) ? pc.overrides : {};
   const protocolRaw = runtime?.protocol || pc.protocol || ov.protocol || 'auto';
   const protocol = ({ openai: 'OpenAI 兼容', 'openai-chat': 'OpenAI 对话', anthropic: 'Anthropic 兼容', 'openai-responses': 'OpenAI 响应', auto: '自动识别' } as Record<string, string>)[protocolRaw] || protocolRaw;
   const ready = runtime?.ready === true;
+  const disabled = runtime?.disabled === true || pc.disabled === true;
   const customModels = isCustom && Array.isArray(pc.models) ? pc.models.map((m: any) => typeof m === 'string' ? m : m?.name).filter(Boolean) : [];
   const enabledModels: string[] = runtime?.enabledModels || customModels;
   const allMode = !isCustom && (pc.enabled_models === 'all' || pc.enabled_models === undefined || pc.enabled_models === null);
@@ -20,19 +22,21 @@ function ProviderCard({ pc, runtime, onEdit, onDelete }: { pc: any; runtime: any
   const manualCount = !isCustom && Array.isArray(pc.enabled_models) ? pc.enabled_models.length : 0;
   const issue = runtime?.issues?.[0];
   return (
-    <article className={`config-provider-card${ready ? '' : ' unready'}`}>
+    <article className={`config-provider-card${disabled ? ' disabled' : ready ? '' : ' unready'}`}>
       <div className="config-provider-icon" style={{ background: `linear-gradient(145deg, ${a}33, ${b}22)`, color: text }}>{id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'AI'}</div>
       <div style={{ minWidth: 0 }}>
         <div className="config-provider-name">{name} <span className="badge">{id}</span> {isCustom ? <span className="badge violet">自定义</span> : <span className="badge info">models.dev</span>}</div>
         <div className="config-provider-meta" title={runtime?.baseUrl || ''}>{protocol} · {runtime?.baseUrl || (isCustom ? pc.base_url || '未填写接口基址' : '使用目录提示/官方默认端点')}</div>
         <div className="config-provider-rules">
           {isCustom ? <span className="rule-chip">自定义 <b>{fmtInt(enabledModels.length)}</b> 个模型</span> : allMode ? <span className="rule-chip">全部启用 + 黑名单{excluded > 0 && <> <b>排除 {excluded}</b></>}</span> : <span className="rule-chip">手动白名单 <b>{manualCount}</b> 个</span>}
-          <span className="rule-chip">优先级 <b>{pc.priority ?? 0}</b></span><span className="rule-chip">权重 <b>{pc.weight ?? 1}</b></span>{ready ? <span className="badge success dot">就绪</span> : <span className="badge warn dot">未就绪</span>}
+          <span className="rule-chip">优先级 <b>{pc.priority ?? 0}</b></span><span className="rule-chip">权重 <b>{pc.weight ?? 1}</b></span>{disabled ? <span className="badge">已禁用</span> : ready ? <span className="badge success dot">就绪</span> : <span className="badge warn dot">未就绪</span>}
         </div>
-        {!ready && issue && <div className="provider-issues"><span>! {issue}</span></div>}
+        {!ready && !disabled && issue && <div className="provider-issues"><span>! {issue}</span></div>}
+        {disabled && <div className="provider-disabled-note">此服务商已禁用：不会参与统一入口、模型列表、专属接口和自动降级路由；余额查询和配置仍保留。</div>}
       </div>
       <div className="config-provider-models"><div className="config-models-count">{fmtInt(enabledModels.length)} 个已启用模型</div><div className="config-model-chips">{enabledModels.slice(0, 7).map((m) => <span key={m} className="model-chip" title={m}>{m}</span>)}{enabledModels.length > 7 && <span className="model-chip more">+{enabledModels.length - 7}</span>}{enabledModels.length === 0 && <span className="muted" style={{ fontSize: 10.5 }}>保存并配置凭据后即可调用</span>}</div></div>
-      <div className="config-provider-actions"><button type="button" className="btn btn-sm" onClick={onEdit}>编辑</button><button type="button" className="btn btn-sm btn-danger-soft" onClick={onDelete}>删除</button></div>
+      <div className="config-provider-actions"><button type="button" className="btn btn-sm" onClick={onEdit}>编辑</button><button type="button" className={`btn btn-sm${disabled ? ' btn-primary' : ' btn-danger-soft'}`} disabled={toggling} onClick={onToggle}>{toggling ? '处理中…' : disabled ? '启用' : '禁用'}</button><button type="button" className="btn btn-sm btn-danger-soft" onClick={onDelete}>删除</button></div>
+      <ProviderQuota card={quotaCard} />
     </article>
   );
 }
@@ -92,12 +96,15 @@ export function ConfigPage({ tick }: { tick: number }) {
   const [aliasRows, setAliasRows] = useState<AliasGroupDraft[]>([]);
   const [aliasCandidates, setAliasCandidates] = useState<AliasCandidate[]>([]);
   const [aliasBusy, setAliasBusy] = useState(false);
+  const [quota, setQuota] = useState<any>(null);
+  const [quotaBusy, setQuotaBusy] = useState(false);
+  const [togglingId, setTogglingId] = useState('');
   const nonce = useRef(0);
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const [d, c, p, aliasData] = await Promise.all([api('/admin/api/config-document'), api('/admin/api/catalog'), api('/admin/api/providers'), api('/admin/api/alias-candidates')]);
-      setDoc(d.document); setVersion(d.version); setCatalog(c.providers || []); setRuntime(p.providers || []);
+      const [d, c, p, aliasData, quotaData] = await Promise.all([api('/admin/api/config-document'), api('/admin/api/catalog'), api('/admin/api/providers'), api('/admin/api/alias-candidates'), api('/admin/api/quota')]);
+      setDoc(d.document); setVersion(d.version); setCatalog(c.providers || []); setRuntime(p.providers || []); setQuota(quotaData);
       setAliasCandidates(aliasData.candidates || []);
       const aliases = isPlainObject(d.document.model_aliases) ? d.document.model_aliases : {};
       setAliasRows(Object.entries(aliases).map(([key, value]) => ({ key, targets: normalizeAliasTargets(value) })));
@@ -110,6 +117,28 @@ export function ConfigPage({ tick }: { tick: number }) {
     const next = clone(doc); next.providers = (next.providers || []).filter((p: any) => p?.id !== id);
     try { const r = await api('/admin/api/config-document', { method: 'PUT', body: { document: next, expectedVersion: version } }); toast(`已删除 ${id} 并热加载 · v${r.version}`, 'ok', 2800); await load(); }
     catch (e) { toast(`删除失败：${(e as Error).message}`, 'err', 4000); }
+  }
+  async function toggleProvider(id: string) {
+    if (togglingId) return;
+    setTogglingId(id);
+    const next = clone(doc);
+    const target = (next.providers || []).find((p: any) => p?.id === id);
+    if (!target) { setTogglingId(''); return; }
+    const nextDisabled = target.disabled !== true;
+    if (nextDisabled) target.disabled = true; else delete target.disabled;
+    try {
+      const r = await api('/admin/api/config-document', { method: 'PUT', body: { document: next, expectedVersion: version } });
+      toast(`${id} 已${nextDisabled ? '禁用' : '启用'}并热加载 · v${r.version}`, 'ok', 2800);
+      await load();
+    } catch (e) { toast(`${nextDisabled ? '禁用' : '启用'}失败：${(e as Error).message}`, 'err', 4000); }
+    finally { setTogglingId(''); }
+  }
+  async function refreshQuota() {
+    if (quotaBusy) return;
+    setQuotaBusy(true);
+    try { setQuota(await api('/admin/api/quota?refresh=1')); toast('余额与套餐额度已刷新', 'ok', 2200); }
+    catch (e) { toast(`刷新余额失败：${(e as Error).message}`, 'err', 3600); }
+    finally { setQuotaBusy(false); }
   }
   async function saveAliases() {
     if (aliasBusy) return;
@@ -133,14 +162,15 @@ export function ConfigPage({ tick }: { tick: number }) {
   const configured: any[] = Array.isArray(doc.providers) ? doc.providers.filter(isPlainObject) : [];
   const runtimeById = new Map(runtime.map((p) => [p.id, p]));
   const readyCount = runtime.filter((p) => p.ready).length;
+  const disabledCount = runtime.filter((p) => p.disabled).length;
   return (
     <>
       <div className="page-head"><div><div className="lead"><strong style={{ color: 'var(--text-soft)' }}>这里不需要你手写 YAML。</strong>在可视化表单里添加服务商、填上游凭据、搜索并勾选要开放的模型；保存后所有入口链接和模型列表立即更新。真正的上游 API 密钥只保存在本机配置文件并脱敏显示。</div></div>{configured.length > 0 && <div className="config-tabs"><button type="button" className="config-tab active"><Icon name="shield" size={14} /> 可视化配置</button><button type="button" className="config-tab" onClick={() => setViewMode('yaml')}>高级 YAML</button></div>}</div>
-      <div className="config-overview-banner"><div className="co-icon"><Icon name="shield" /></div><div><div className="co-title">你只需要配置「服务商 + 凭据 + 模型」，网关地址、协议转换、日志、额度和路由由系统负责</div><div className="co-desc">已配置 {fmtInt(configured.length)} 个服务商，其中 {fmtInt(readyCount)} 个就绪。{configured.length === 0 ? '点右侧按钮添加第一个；模型由选中的服务商自动带出，不需要逐条手写。' : '修改保存后立即热加载；正在进行的请求不受影响。'}</div></div><div className="co-actions"><button type="button" className="btn btn-primary" onClick={() => setDialog({ initial: null, nonce: ++nonce.current })}>+ 添加服务商</button></div></div>
+      <div className="config-overview-banner"><div className="co-icon"><Icon name="shield" /></div><div><div className="co-title">你只需要配置「服务商 + 凭据 + 模型」，网关地址、协议转换、日志、额度和路由由系统负责</div><div className="co-desc">已配置 {fmtInt(configured.length)} 个服务商，其中 {fmtInt(readyCount)} 个就绪{disabledCount > 0 ? `，${fmtInt(disabledCount)} 个已禁用` : ''}。{configured.length === 0 ? '点右侧按钮添加第一个；模型由选中的服务商自动带出，不需要逐条手写。' : '修改保存后立即热加载；余额在下方每个服务商卡片中显示。'}</div></div><div className="co-actions"><button type="button" className="btn btn-primary" onClick={() => setDialog({ initial: null, nonce: ++nonce.current })}>+ 添加服务商</button></div></div>
       <section className="card">
-        <div className="card-header"><div><div className="card-title"><Icon name="link" /> 已配置的服务商</div><div className="card-sub">凭据已经内置在网关里，调用方无需知道上游密钥。每个服务商编辑时都可以重新选择模型。</div></div><span className="badge info">配置版本 v{version}</span></div>
+        <div className="card-header"><div><div className="card-title"><Icon name="link" /> 已配置的服务商</div><div className="card-sub">每个服务商卡片显示启用状态、当前余额/套餐窗口与本地用量；禁用后立即退出路由和所有模型列表，重新启用即可恢复。</div></div><div className="provider-header-actions"><button type="button" className={`btn btn-sm${quotaBusy ? ' spin' : ''}`} disabled={quotaBusy} onClick={() => void refreshQuota()}><Icon name="refresh" size={14} />刷新余额</button><span className="badge info">配置版本 v{version}</span></div></div>
         {configured.length === 0 ? <div className="config-empty"><div className="empty-state"><div className="empty-icon">＋</div><strong>还没有服务商</strong><p>点击「+ 添加服务商」：选择 models.dev 中的 OpenAI / Anthropic / 第三方服务商，或者添加自定义 vLLM。填好 API 密钥并勾选模型，保存后马上可以请求。</p></div><div style={{ display: 'flex', justifyContent: 'center' }}><button type="button" className="btn btn-primary" onClick={() => setDialog({ initial: null, nonce: ++nonce.current })}>+ 添加第一个服务商</button></div></div>
-          : <div className="config-provider-list">{configured.map((pc: any) => <ProviderCard key={pc.id} pc={pc} runtime={runtimeById.get(pc.id)} onEdit={() => setDialog({ initial: pc, nonce: ++nonce.current })} onDelete={() => void deleteProvider(pc.id)} />)}</div>}
+          : <div className="config-provider-list">{configured.map((pc: any) => <ProviderCard key={pc.id} pc={pc} runtime={runtimeById.get(pc.id)} quotaCard={(quota?.cards || []).find((c: any) => c.providerId === pc.id)} onEdit={() => setDialog({ initial: pc, nonce: ++nonce.current })} onToggle={() => void toggleProvider(pc.id)} toggling={togglingId === pc.id} onDelete={() => void deleteProvider(pc.id)} />)}</div>}
       </section>
       {configured.length > 0 && <AliasGroupEditor groups={aliasRows} setGroups={setAliasRows} candidates={aliasCandidates} onSave={() => void saveAliases()} saving={aliasBusy} />}
       {dialog && <ProviderDialog key={`${dialog.nonce}-${dialog.initial?.id || 'new'}`} initial={dialog.initial} catalog={catalog} onClose={() => setDialog(null)} onSaved={(v, message) => { setDialog(null); toast(message, 'ok', 3200); void load(); }} />}

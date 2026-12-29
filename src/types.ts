@@ -162,6 +162,7 @@ export interface ProviderConfig {
   id: string;
   name?: string;
   custom?: boolean;
+  disabled?: boolean;
   credentials?: CredentialsConfig;
   enabled_models?: 'all' | string[];
   exclude_models?: string[];

@@ -237,6 +237,10 @@ function parseProviders(raw: unknown, issues: string[]): ProviderConfig[] {
     const custom = entry.custom === true;
     const p: ProviderConfig = { id, ...(custom ? { custom: true } : {}) };
     if (typeof entry.name === 'string' && entry.name.trim()) p.name = entry.name.trim();
+    if (entry.disabled !== undefined) {
+      if (typeof entry.disabled !== 'boolean') issues.push(`${providerLabel}.disabled must be a boolean`);
+      else if (entry.disabled) p.disabled = true;
+    }
     const credentials = parseCredentials(entry.credentials, issues, providerLabel);
     if (credentials) p.credentials = credentials;
 
