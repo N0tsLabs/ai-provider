@@ -79,6 +79,7 @@ beforeAll(async () => {
   delete process.env.USE_MODELS_DEV_V2;
   delete process.env.INCLUDE_PROVIDERS;
   runtime = await createRuntime({ configPath, watchConfig: false, logger: false });
+  await runtime.adminAuth.setup('admin-test-key');
   await runtime.app.listen({ host: '127.0.0.1', port: 0 });
   const address = runtime.app.server.address() as AddressInfo;
   base = `http://127.0.0.1:${address.port}`;
@@ -712,7 +713,6 @@ describe('admin API, SQLite logs/stats, provider health and hot-reloaded config'
     expect(providers.providers.find((p: any) => p.id === 'my-local-vllm')).toMatchObject({ custom: true, ready: true, credentialConfigured: true, priority: 50, weight: 1, protocol: 'openai' });
     const access = await adminGet('/admin/api/access-info');
     expect(access.clientKeys).toEqual(['gw-test-key', 'gw-second-key']);
-    expect(access.adminKeyExcluded).toBe(true);
     expect(JSON.stringify(access)).not.toContain('admin-test-key');
     expect(JSON.stringify(access)).not.toContain('up-openai-secret');
     const html = await call('/admin');
@@ -914,7 +914,6 @@ describe('admin API, SQLite logs/stats, provider health and hot-reloaded config'
     const diskAfterSame = await fs.readFile(configPath, 'utf8');
     expect(diskAfterSame).toContain('up-openai-secret');
     expect(diskAfterSame).toContain('up-anthropic-secret');
-    expect(diskAfterSame).toContain('admin-test-key');
     expect(diskAfterSame).not.toContain('__GATEWAY_SECRET_PRESERVED__');
     // Add a new provider through the editor. The server is not restarted.
     const addition = [
@@ -950,10 +949,10 @@ describe('admin API, SQLite logs/stats, provider health and hot-reloaded config'
     expect(invalid.status).toBe(400);
     expect(invalid.body.ok).toBe(false);
     expect((await jsonCall('/p/hot-added/v1/chat/completions', { headers: AUTH_O, body: { model: 'hot-model', messages: [{ role: 'user', content: 'still alive' }] } })).status).toBe(200);
-    // A semantically invalid edit (missing gateway key after interpolation) is also rejected.
-    const semantic = await jsonCall('/admin/api/config', { headers: ADMIN, method: 'PUT', body: { yaml: addedYaml.replace(/admin_key:.*\n/, 'admin_key: ""\n') } });
+    // A semantically invalid edit is also rejected and keeps the active config.
+    const semantic = await jsonCall('/admin/api/config', { headers: ADMIN, method: 'PUT', body: { yaml: addedYaml.replace(/request_timeout_ms:.*\n/, 'request_timeout_ms: -1\n') } });
     expect(semantic.status).toBe(400);
-    expect(semantic.body.error).toContain('admin_key');
+    expect(semantic.body.error).toContain('request_timeout_ms');
     // External file edit with invalid content: reload returns ok:false and keeps the last good config.
     await fs.writeFile(configPath, 'gateway: [not valid', 'utf8');
     const badReload = await jsonCall('/admin/api/config/reload', { headers: ADMIN, method: 'POST' });
@@ -970,7 +969,6 @@ describe('admin API, SQLite logs/stats, provider health and hot-reloaded config'
     // Secrets were restored again and are still redacted from the admin view.
     const finalView = await adminGet('/admin/api/config');
     expect(finalView.yaml).not.toContain('up-openai-secret');
-    expect(finalView.yaml).not.toContain('admin-test-key');
     expect((await fs.readFile(configPath, 'utf8'))).toContain('up-openai-secret');
     const afterRestore = await jsonCall('/v1/chat/completions', { headers: AUTH_O, body: { model: 'gpt-mock', messages: [{ role: 'user', content: 'still routes' }] } });
     expect(afterRestore.status).toBe(200);
@@ -1039,7 +1037,6 @@ describe('admin API, SQLite logs/stats, provider health and hot-reloaded config'
     const disk = await fs.readFile(configPath, 'utf8');
     expect(disk).toContain('up-openai-secret');
     expect(disk).toContain('up-anthropic-secret');
-    expect(disk).toContain('admin-test-key');
     expect(disk).not.toContain('__GATEWAY_SECRET_PRESERVED__');
     // Stale visual-editor submissions are rejected with 409 instead of clobbering newer edits.
     const stale = await jsonCall('/admin/api/config-document', { headers: ADMIN, method: 'PUT', body: { document: original.document, expectedVersion: original.version } });

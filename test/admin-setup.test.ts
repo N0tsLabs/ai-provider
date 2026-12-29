@@ -29,9 +29,11 @@ beforeAll(async () => {
   world = await startMockWorld();
   tmp = await makeTempDir('gateway-admin-setup-');
   const configPath = path.join(tmp, 'config.yaml');
-  await fs.writeFile(configPath, makeTestConfig(world.baseUrl, { adminKey: null }), 'utf8');
+  // Old deployments may still have admin_key in YAML or GATEWAY_ADMIN_KEY in
+  // .env. They must no longer bypass first-run browser password setup.
+  await fs.writeFile(configPath, makeTestConfig(world.baseUrl).replace('gateway:\n', 'gateway:\n  admin_key: "legacy-yaml-admin-key"\n'), 'utf8');
   process.env.MODELS_DEV_URL = `${world.baseUrl}/api.json`;
-  delete process.env.GATEWAY_ADMIN_KEY;
+  process.env.GATEWAY_ADMIN_KEY = 'legacy-env-admin-key';
   runtime = await createRuntime({ configPath, watchConfig: false, logger: false });
   await runtime.app.listen({ host: '127.0.0.1', port: 0 });
   base = `http://127.0.0.1:${(runtime.app.server.address() as AddressInfo).port}`;
@@ -77,6 +79,10 @@ describe('browser first-run admin password setup', () => {
     const wrong = await request('/admin/api/overview', { headers: { 'x-admin-key': 'wrong-password' } });
     expect(wrong.status).toBe(401);
     expect(wrong.body.error.code).toBe('invalid_admin_key');
+    const legacyYamlKey = await request('/admin/api/overview', { headers: { 'x-admin-key': 'legacy-yaml-admin-key' } });
+    expect(legacyYamlKey.status).toBe(401);
+    const legacyEnvKey = await request('/admin/api/overview', { headers: { 'x-admin-key': 'legacy-env-admin-key' } });
+    expect(legacyEnvKey.status).toBe(401);
     const password = await request('/admin/api/overview', { headers: { 'x-admin-key': chosen } });
     expect(password.status).toBe(200);
     expect(password.body.providers.configured).toBeGreaterThan(0);

@@ -9,18 +9,17 @@ describe('first-run administrator password storage', () => {
     try {
       const auth = new AdminAuth(tmp);
       await auth.init();
-      expect(auth.status('')).toEqual({ initialized: false, method: null, setupRequired: true });
-      expect(await auth.verify('anything', '')).toBe(false);
-      await expect(auth.setup('short', '')).rejects.toMatchObject({ name: 'AdminAuthError', statusCode: 400, code: 'weak_admin_password' });
-      await expect(auth.setup('        ', '')).rejects.toMatchObject({ code: 'weak_admin_password' });
+      expect(auth.status()).toEqual({ initialized: false, method: null, setupRequired: true });
+      expect(await auth.verify('anything')).toBe(false);
+      await expect(auth.setup('short')).rejects.toMatchObject({ name: 'AdminAuthError', statusCode: 400, code: 'weak_admin_password' });
+      await expect(auth.setup('        ')).rejects.toMatchObject({ code: 'weak_admin_password' });
 
       const password = 'Pilot-Gateway-2026!';
-      await auth.setup(`  ${password}  `, '');
-      expect(auth.status('')).toEqual({ initialized: true, method: 'password', setupRequired: false });
-      expect(await auth.verify(password, '')).toBe(true);
-      expect(await auth.verify('Pilot-Gateway-2026?', '')).toBe(false);
-      expect(await auth.verify(password, 'legacy-admin-key')).toBe(false);
-      await expect(auth.setup('Another-Password-99!', '')).rejects.toMatchObject({ statusCode: 409, code: 'admin_already_initialized' });
+      await auth.setup(`  ${password}  `);
+      expect(auth.status()).toEqual({ initialized: true, method: 'password', setupRequired: false });
+      expect(await auth.verify(password)).toBe(true);
+      expect(await auth.verify('Pilot-Gateway-2026?')).toBe(false);
+      await expect(auth.setup('Another-Password-99!')).rejects.toMatchObject({ statusCode: 409, code: 'admin_already_initialized' });
 
       const persisted = await fs.readFile(auth.file, 'utf8');
       expect(persisted).not.toContain(password);
@@ -33,24 +32,9 @@ describe('first-run administrator password storage', () => {
       // A new instance loads the hash from disk; the chosen password remains valid after restart.
       const restarted = new AdminAuth(tmp);
       await restarted.init();
-      expect(restarted.status('')).toEqual({ initialized: true, method: 'password', setupRequired: false });
-      expect(await restarted.verify(password, '')).toBe(true);
-      expect(await restarted.verify('Another-Password-99!', '')).toBe(false);
-    } finally {
-      await fs.rm(tmp, { recursive: true, force: true }).catch(() => undefined);
-    }
-  });
-
-  it('keeps the legacy configured-key mode and refuses browser setup when an admin key is configured', async () => {
-    const tmp = await makeTempDir('gateway-admin-key-');
-    try {
-      const auth = new AdminAuth(tmp);
-      await auth.init();
-      expect(auth.status('legacy-admin-key')).toEqual({ initialized: true, method: 'configured_key', setupRequired: false });
-      expect(await auth.verify('legacy-admin-key', 'legacy-admin-key')).toBe(true);
-      expect(await auth.verify('legacy-admin-key-wrong', 'legacy-admin-key')).toBe(false);
-      await expect(auth.setup('Pilot-Gateway-2026!', 'legacy-admin-key')).rejects.toMatchObject({ statusCode: 409, code: 'admin_already_initialized' });
-      await expect(fs.readFile(auth.file, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(restarted.status()).toEqual({ initialized: true, method: 'password', setupRequired: false });
+      expect(await restarted.verify(password)).toBe(true);
+      expect(await restarted.verify('Another-Password-99!')).toBe(false);
     } finally {
       await fs.rm(tmp, { recursive: true, force: true }).catch(() => undefined);
     }

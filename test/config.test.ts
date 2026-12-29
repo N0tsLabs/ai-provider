@@ -18,24 +18,16 @@ function configText(extra: Record<string, unknown> = {}, env = {}): string {
 }
 
 describe('YAML configuration, environment interpolation and secret redaction', () => {
-  it('parses the shipped config.example.yaml with example env values and keeps three active provider styles', async () => {
+  it('ships a minimal config.example.yaml with no forced providers or secrets, reading the client key from env', async () => {
     const text = await fs.readFile(path.resolve('config.example.yaml'), 'utf8');
-    const env = {
-      GATEWAY_CLIENT_KEY: 'example-client-key', GATEWAY_CLIENT_KEY_2: '', GATEWAY_ADMIN_KEY: 'example-admin-key',
-      OPENAI_API_KEY: 'sk-example-openai', ANTHROPIC_API_KEY: 'sk-ant-example-anthropic',
-    };
+    const env = { GATEWAY_CLIENT_KEY: 'example-client-key', GATEWAY_CLIENT_KEY_2: '' };
     const parsed = parseConfigText(text, { sourcePath: path.resolve('config.example.yaml'), env });
     expect(parsed.settings.clientKeys).toEqual(['example-client-key']);
-    expect(parsed.settings.adminKey).toBe('example-admin-key');
-    expect(parsed.providers.map((p) => p.id)).toEqual(['openai', 'anthropic', 'my-local-vllm']);
-    expect(parsed.providers[0]).toMatchObject({ enabled_models: 'all', priority: 100, weight: 1, credentials: { api_key: 'sk-example-openai' } });
-    expect(parsed.providers[1]).toMatchObject({ enabled_models: 'all', priority: 90, credentials: { api_key: 'sk-ant-example-anthropic' }, overrides: { protocol: 'anthropic' } });
-    expect(parsed.providers[2]).toMatchObject({ custom: true, base_url: 'http://192.168.1.10:8000/v1', protocol: 'openai', api_key: 'not-needed', priority: 30 });
-    expect((parsed.providers[2]!.models as any[]).map((m: any) => m.name)).toEqual(['qwen3-72b', 'llama-4-70b']);
-    expect(parsed.modelAliases).toEqual({ 'local-fast': 'my-local-vllm/qwen3-72b', 'claude-default': 'anthropic/claude-sonnet-5' });
-    // Shipped example remains fully usable with models.dev v1 metadata for the official providers.
-    const official = parsed.providers.filter((p) => !p.custom);
-    expect(official.every((p) => p.overrides?.base_url === undefined)).toBe(true);
+    expect(parsed.providers).toEqual([]);
+    expect(parsed.modelAliases).toEqual({});
+    expect(parsed.settings.dataDir).toBe(path.resolve('data'));
+    expect(parsed.raw).not.toHaveProperty('gateway.admin_key');
+    expect(text.length).toBeLessThan(2000);
   });
 
   it('interpolates env references recursively with defaults and marks empty upstream credentials as missing', () => {
@@ -49,7 +41,6 @@ describe('YAML configuration, environment interpolation and secret redaction', (
     });
     const parsed = parseConfigText(text, { sourcePath: path.resolve('tmp/config.yaml'), env: { CLIENT_B: 'secret-b', ADMIN_KEY: 'admin-secret', DATA_FOLDER: 'store', ORG_NAME: 'acme', TENANT: 'team-7', QUOTA_TOKEN: 'q-secret' } });
     expect(parsed.settings.clientKeys).toEqual(['fallback', 'secret-b']);
-    expect(parsed.settings.adminKey).toBe('admin-secret');
     expect(path.basename(parsed.settings.dataDir)).toBe('store');
     expect(parsed.providers[0]!.credentials?.api_key).toBe('');
     expect(parsed.providers[1]).toMatchObject({ overrides: { headers: { 'X-Org': 'acme' }, quota: { endpoint: 'https://quota.example/team-7', headers: { Authorization: 'Bearer q-secret' } }, auth: 'none' } });
@@ -173,7 +164,7 @@ describe('YAML configuration, environment interpolation and secret redaction', (
     try { parseConfigText(invalid, { env: {} }); } catch (error) { caught = error as ConfigValidationError; }
     expect(caught).toBeInstanceOf(ConfigValidationError);
     const joined = caught!.issues.join('\n');
-    for (const expected of ['gateway.port', 'gateway.client_keys', 'gateway.admin_key', 'gateway.request_timeout_ms', 'providers.openai.enabled_models', 'weight', 'duplicate id', 'providers[2].id', 'providers.my-custom.protocol', 'providers.my-custom.base_url', 'models[0].name', 'priority', 'duplicate model', 'model_aliases.a']) {
+    for (const expected of ['gateway.port', 'gateway.client_keys', 'gateway.request_timeout_ms', 'providers.openai.enabled_models', 'weight', 'duplicate id', 'providers[2].id', 'providers.my-custom.protocol', 'providers.my-custom.base_url', 'models[0].name', 'priority', 'duplicate model', 'model_aliases.a']) {
       expect(joined).toContain(expected);
     }
     expect(() => parseConfigText('providers: [', { env: {} })).toThrow(/Invalid YAML/);

@@ -418,7 +418,10 @@ export function parseConfigText(text: string, options: LoadConfigOptions = {}): 
   if (!Number.isInteger(port) || port < 1 || port > 65535) issues.push('gateway.port must be an integer between 1 and 65535');
   const dataDirRaw = env.GATEWAY_DATA_DIR || env.DATA_DIR || (typeof gateway.data_dir === 'string' && gateway.data_dir.trim()) || './data';
   const dataDir = path.isAbsolute(dataDirRaw) ? dataDirRaw : path.resolve(baseDir, dataDirRaw);
-  const rawClientKeys = gateway.client_keys ?? effective.client_keys;
+  // Normal deployments keep client keys in .env. YAML client_keys remains
+  // supported for old configs and advanced multi-key setups.
+  const rawClientKeys = gateway.client_keys ?? effective.client_keys
+    ?? [env.GATEWAY_CLIENT_KEY, env.GATEWAY_CLIENT_KEY_2].filter((value): value is string => typeof value === 'string' && value.trim() !== '');
   const clientKeys: string[] = [];
   if (rawClientKeys !== undefined) {
     if (!Array.isArray(rawClientKeys)) {
@@ -433,24 +436,9 @@ export function parseConfigText(text: string, options: LoadConfigOptions = {}): 
     }
   }
   if (clientKeys.length === 0) issues.push('gateway.client_keys must contain at least one resolved client key');
-  // Admin authentication is optional here: when no fixed admin key is
-  // configured, the gateway starts in first-run setup mode and lets the user
-  // choose an admin password in the browser. Setting GATEWAY_ADMIN_KEY still
-  // enables the legacy fixed-key mode without requiring a YAML reference.
-  let adminKeyRaw: unknown;
-  let adminKeyDefined = false;
-  if (gateway.admin_key !== undefined) {
-    adminKeyRaw = gateway.admin_key;
-    adminKeyDefined = true;
-  } else if (effective.admin_key !== undefined) {
-    adminKeyRaw = effective.admin_key;
-    adminKeyDefined = true;
-  } else if (env.GATEWAY_ADMIN_KEY && env.GATEWAY_ADMIN_KEY.trim()) {
-    adminKeyRaw = env.GATEWAY_ADMIN_KEY;
-    adminKeyDefined = true;
-  }
-  const adminKey = typeof adminKeyRaw === 'string' ? adminKeyRaw : '';
-  if (adminKeyDefined && !adminKey) issues.push('gateway.admin_key must not be empty when configured (omit it to set the password in the browser instead)');
+  // Administrator authentication is intentionally not stored in config.yaml or
+  // .env: the user sets the password in the browser on first use and only a
+  // salted hash is persisted under the data directory.
   const requestTimeoutMs = positiveNumber(gateway.request_timeout_ms, 'gateway.request_timeout_ms', issues, 120_000);
   const streamIdleTimeoutMs = positiveNumber(gateway.stream_idle_timeout_ms, 'gateway.stream_idle_timeout_ms', issues, 120_000);
   const quotaTtlSeconds = positiveNumber(gateway.quota_ttl_seconds ?? env.QUOTA_TTL_SECONDS, 'gateway.quota_ttl_seconds', issues, 120);
@@ -475,7 +463,6 @@ export function parseConfigText(text: string, options: LoadConfigOptions = {}): 
     port,
     dataDir,
     clientKeys,
-    adminKey,
     exposeQualifiedModels: gateway.expose_qualified_models === true,
     requestTimeoutMs,
     streamIdleTimeoutMs,

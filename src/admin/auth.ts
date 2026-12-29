@@ -29,15 +29,8 @@ interface StoredCredential {
 
 export interface AdminAuthState {
   initialized: boolean;
-  method: 'password' | 'configured_key' | null;
+  method: 'password' | null;
   setupRequired: boolean;
-}
-
-function constantTimeEqual(left: string, right: string): boolean {
-  const a = Buffer.from(left);
-  const b = Buffer.from(right);
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
 }
 
 function derive(password: string, salt: Buffer, keyLength: number): Promise<Buffer> {
@@ -66,10 +59,8 @@ function validStoredCredential(value: unknown): value is StoredCredential {
 }
 
 /**
- * Admin authentication supports two modes:
- *  - fixed configured key (legacy / advanced env admin_key), or
- *  - a password chosen in the browser on first use, persisted only as a salted
- *    scrypt hash in the gateway data directory.
+ * The administrator password is chosen in the browser on first use and stored
+ * only as a salted scrypt hash in the gateway data directory.
  */
 export class AdminAuth {
   readonly file: string;
@@ -98,15 +89,13 @@ export class AdminAuth {
     this.initialized = true;
   }
 
-  status(configuredKey: string): AdminAuthState {
-    if (configuredKey) return { initialized: true, method: 'configured_key', setupRequired: false };
+  status(): AdminAuthState {
     if (this.stored) return { initialized: true, method: 'password', setupRequired: false };
     return { initialized: false, method: null, setupRequired: true };
   }
 
-  async verify(candidate: string, configuredKey: string): Promise<boolean> {
+  async verify(candidate: string): Promise<boolean> {
     if (!candidate) return false;
-    if (configuredKey) return constantTimeEqual(candidate, configuredKey);
     if (!this.initialized) await this.init();
     if (!this.stored) return false;
     try {
@@ -119,8 +108,8 @@ export class AdminAuth {
     }
   }
 
-  async setup(password: string, configuredKey: string): Promise<void> {
-    if (configuredKey || this.stored) {
+  async setup(password: string): Promise<void> {
+    if (this.stored) {
       throw new AdminAuthError(409, 'admin_already_initialized', '管理员密码已经设置，请直接登录。');
     }
     if (this.setupInProgress) {

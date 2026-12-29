@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ensureConfigFile, ensureEnvFile } from '../src/bootstrap.js';
 import { parseConfigText } from '../src/config/config.js';
+import { createRuntime } from '../src/app.js';
 import { makeTempDir } from './helpers.js';
 
 describe('first-start local file generation', () => {
@@ -17,21 +18,21 @@ describe('first-start local file generation', () => {
       const clientKey = keyMatch![1]!;
       expect(clientKey.length).toBeGreaterThan(40);
       expect(envText).toContain('GATEWAY_PORT=8787');
-      expect(envText).toMatch(/^# GATEWAY_ADMIN_KEY=$/m);
-      expect(envText).not.toMatch(/^GATEWAY_ADMIN_KEY=/m);
+      expect(envText).not.toContain('GATEWAY_ADMIN_KEY');
 
       const configPath = path.join(tmp, 'config.yaml');
       const configResult = ensureConfigFile(configPath);
       expect(configResult).toMatchObject({ path: configPath, created: true });
       const configText = await fs.readFile(configPath, 'utf8');
       expect(configText).toContain('providers: []');
-      expect(configText).toContain('${GATEWAY_CLIENT_KEY}');
+      expect(configText).not.toContain('GATEWAY_CLIENT_KEY');
       expect(configText).not.toContain('admin_key');
       expect(configText).not.toMatch(/\bport:/);
+      expect(configText).not.toMatch(/\bgateway:/);
 
       const parsed = parseConfigText(configText, { sourcePath: configPath, env: { GATEWAY_CLIENT_KEY: clientKey } });
       expect(parsed.settings.clientKeys).toEqual([clientKey]);
-      expect(parsed.settings.adminKey).toBe('');
+      expect(parsed.settings).not.toHaveProperty('adminKey');
       expect(parsed.settings.port).toBe(8787);
       expect(parsed.settings.dataDir).toBe(path.join(tmp, 'data'));
       expect(parsed.providers).toEqual([]);
@@ -59,6 +60,27 @@ describe('first-start local file generation', () => {
       expect(ensureConfigFile(nested)).toMatchObject({ path: nested, created: true });
       expect(await fs.readFile(nested, 'utf8')).toContain('providers: []');
     } finally {
+      await fs.rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('boots the gateway runtime from the bare minimal config without a gateway YAML section', async () => {
+    const tmp = await makeTempDir('gateway-bootstrap-runtime-');
+    const original = process.env.GATEWAY_CLIENT_KEY;
+    process.env.GATEWAY_CLIENT_KEY = 'gw_bootstrap_runtime_key_1234567890';
+    let runtime: Awaited<ReturnType<typeof createRuntime>> | null = null;
+    try {
+      const configPath = path.join(tmp, 'config.yaml');
+      expect(ensureConfigFile(configPath).created).toBe(true);
+      runtime = await createRuntime({ configPath, watchConfig: false, logger: false, startCatalog: false });
+      expect(runtime.configManager.getConfig().providers).toEqual([]);
+      expect(runtime.configManager.getConfig().settings.clientKeys).toEqual(['gw_bootstrap_runtime_key_1234567890']);
+      expect(runtime.configManager.getConfig().settings.port).toBe(8787);
+      expect(runtime.adminAuth.status()).toEqual({ initialized: false, method: null, setupRequired: true });
+      expect(runtime.getRouter().models).toEqual([]);
+    } finally {
+      await runtime?.close().catch(() => undefined);
+      if (original === undefined) delete process.env.GATEWAY_CLIENT_KEY; else process.env.GATEWAY_CLIENT_KEY = original;
       await fs.rm(tmp, { recursive: true, force: true }).catch(() => undefined);
     }
   });

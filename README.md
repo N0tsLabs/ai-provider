@@ -71,6 +71,7 @@ npm start
 - 如果缺少 `config.yaml`，会自动生成可直接启动的最小配置。
 - 已有 `.env`、`config.yaml` 不会被覆盖；真实配置和密钥仍由你掌控。
 - 首次打开管理面板时没有默认密码：由你在网页中填写管理员密码并确认。密码以加盐哈希保存到 `data/admin-auth.json`，之后每次登录和重启都继续使用这个密码。
+- 还没有配置任何服务商时，设置密码后会自动进入「服务商与模型」页面，引导你添加第一个服务商，而不是展示空白总览。
 
 启动后：
 
@@ -91,15 +92,13 @@ npm start
 | 变量 | 说明 |
 | --- | --- |
 | `GATEWAY_CLIENT_KEY` | 调用网关的客户端密钥 |
-| `GATEWAY_CLIENT_KEY_2` | 可选的第二个客户端密钥 |
 | `GATEWAY_PORT` | 网关监听端口，默认 `8787`；修改 `.env` 后重启生效 |
 | `GATEWAY_BIND_PORT` | Docker Compose 映射到宿主机的端口 |
-| `GATEWAY_ADMIN_KEY` | 可选：固定管理密钥（兼容旧方式）；不设置则使用网页首次设置的管理员密码 |
 | `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 等 | 供 `config.yaml` 中 `${VAR}` 引用的上游凭据 |
 
 ## 配置简介
 
-网关默认读取项目根目录的 `config.yaml`。首次启动会自动生成最小配置；需要完整示例时可参考 [config.example.yaml](config.example.yaml)，其中展示了多服务商、启用模型子集、优先级、权重、别名与额度查询等配置。最小示例如下：
+日常使用**不需要手动编辑 `config.yaml`**。首次启动会自动生成最小配置，并在你设置管理员密码后直接引导到「服务商与模型」页面添加服务商。配置只保存服务商、模型等业务数据；端口在 `.env`，密码由网页首次设置并哈希保存。手动配置服务商时的最小示例如下：
 
 ```yaml
 providers:
@@ -108,18 +107,12 @@ providers:
       api_key: "${OPENAI_API_KEY}"
     enabled_models: "all"
     priority: 100
-
-  - id: anthropic
-    credentials:
-      api_key: "${ANTHROPIC_API_KEY}"
-    enabled_models: "all"
-    priority: 90
 ```
 
 - `priority` 越大越优先。例如两个服务商都能提供同一模型时，先使用优先级更高的；请求失败会继续降级到下一家。
 - `enabled_models` 可以是 `"all"`，也可以只列出需要的模型。
 - 凭据写 `${VAR}` 并在 `.env` 中提供，避免把密钥直接写进配置文件。
-- 完整的配置说明在 [config.example.yaml](config.example.yaml) 的注释中，也可以在管理面板的「服务商与模型」中在线配置。
+- 根目录的 [config.example.yaml](config.example.yaml) 只保留最小注释模板；服务商、模型、优先级与密钥推荐都在管理面板的「服务商与模型」中配置。
 
 ## 接口
 

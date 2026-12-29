@@ -60,7 +60,7 @@ async function main(): Promise<void> {
   console.log(`[gateway] OpenAI-compatible base URL: http://localhost:${settings.port}/v1`);
   console.log(`[gateway] Anthropic-compatible base URL: http://localhost:${settings.port}  (SDK appends /v1/messages)`);
   console.log(`[gateway] Admin panel: http://localhost:${settings.port}/admin`);
-  const adminState = runtime.adminAuth.status(settings.adminKey);
+  const adminState = runtime.adminAuth.status();
   if (adminState.setupRequired) {
     console.log(`[gateway] 管理员密码尚未设置：首次打开 ${`http://localhost:${settings.port}/admin`} 时在网页中自行设置。`);
   } else if (adminState.method === 'password') {

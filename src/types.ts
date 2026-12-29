@@ -187,7 +187,6 @@ export interface GatewayConfig {
   port?: number;
   data_dir?: string;
   client_keys?: string[];
-  admin_key?: string;
   expose_qualified_models?: boolean;
   request_timeout_ms?: number;
   stream_idle_timeout_ms?: number;
@@ -205,7 +204,6 @@ export interface GatewaySettings {
   port: number;
   dataDir: string;
   clientKeys: string[];
-  adminKey: string;
   exposeQualifiedModels: boolean;
   requestTimeoutMs: number;
   streamIdleTimeoutMs: number;

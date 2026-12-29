@@ -87,13 +87,16 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Gatew
   const initialConfig = configManager.getConfig();
   const settings = initialConfig.settings;
   const fetchImpl = options.fetchImpl ?? fetch;
+  const rawGateway = initialConfig.raw && typeof initialConfig.raw === 'object'
+    ? initialConfig.raw.gateway as Record<string, unknown> | undefined
+    : undefined;
+  const rawRefreshMinutes = Number(rawGateway?.catalog_refresh_interval_minutes ?? 15);
+  const catalogRefreshIntervalMinutes = Number.isFinite(rawRefreshMinutes) && rawRefreshMinutes > 0 ? rawRefreshMinutes : 15;
   const catalog = options.catalog ?? new CatalogManager(
     settings.dataDir,
     settings.catalog,
     fetchImpl,
-    initialConfig.raw && typeof initialConfig.raw === 'object' && Number((initialConfig.raw.gateway as Record<string, unknown> | undefined)?.catalog_refresh_interval_minutes ?? 15) > 0
-      ? Number((initialConfig.raw.gateway as Record<string, unknown>).catalog_refresh_interval_minutes)
-      : 15,
+    catalogRefreshIntervalMinutes,
   );
   if (!options.catalog && options.startCatalog !== false) await catalog.init();
   const db = new GatewayDatabase(path.join(settings.dataDir, 'gateway.sqlite'));

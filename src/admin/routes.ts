@@ -57,17 +57,15 @@ function adminError(status: number, message: string, code: string, type = 'inval
 
 export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void {
   const { configManager, catalog, db, quota, gateway, adminAuth, getRouter, startedAt, version } = deps;
-  const adminKey = () => configManager.getConfig().settings.adminKey;
-  const authState = (): AdminAuthState => adminAuth.status(adminKey());
+  const authState = (): AdminAuthState => adminAuth.status();
   const authorized = async (request: FastifyRequest): Promise<boolean> => {
-    const expected = adminKey();
     const rawHeader = request.headers['x-admin-key'];
     const headerKey = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
     const authorization = request.headers.authorization;
     const bearer = typeof authorization === 'string' && /^Bearer\s+/i.test(authorization) ? authorization.replace(/^Bearer\s+/i, '').trim() : undefined;
     const candidate = headerKey || bearer;
     if (!candidate) return false;
-    return adminAuth.verify(candidate, expected);
+    return adminAuth.verify(candidate);
   };
   const publicAuthPath = (request: FastifyRequest): boolean => {
     const pathname = request.url.split('?')[0];
@@ -84,7 +82,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
       reply.code(401).type('application/json').send(adminError(401, '首次使用需要先设置管理员密码。请打开管理面板完成初始化。', 'admin_setup_required', 'authentication_error'));
       return reply;
     }
-    reply.code(401).type('application/json').send(adminError(401, '管理员密码或管理密钥无效，请重新输入。', 'invalid_admin_key', 'authentication_error'));
+    reply.code(401).type('application/json').send(adminError(401, '管理员密码无效，请重新输入。', 'invalid_admin_key', 'authentication_error'));
     return reply;
   });
 
@@ -100,7 +98,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
       return;
     }
     try {
-      await adminAuth.setup(body.password, adminKey());
+      await adminAuth.setup(body.password);
       return { ok: true, initialized: true, method: 'password' };
     } catch (error) {
       if (error instanceof AdminAuthError) {
@@ -483,8 +481,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
   // included, and the admin key itself is never returned here.
   app.get('/admin/api/access-info', async () => ({
     clientKeys: configManager.getConfig().settings.clientKeys,
-    adminKeyExcluded: true,
-    note: 'These are gateway client keys, not upstream provider keys or the admin key.',
+    note: 'These are gateway client keys, not upstream provider keys or the administrator password.',
   }));
 
   app.put('/admin/api/config', { bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {

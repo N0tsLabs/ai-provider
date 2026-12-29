@@ -15,7 +15,7 @@ type Route = 'overview' | 'playground' | 'access' | 'analytics' | 'logs' | 'conf
 interface AuthState {
   loading: boolean;
   initialized: boolean;
-  method: 'password' | 'configured_key' | null;
+  method: 'password' | null;
   setupRequired?: boolean;
   minPasswordLength?: number;
   maxPasswordLength?: number;
@@ -85,7 +85,17 @@ function Shell() {
   const confirmInput = useRef<HTMLInputElement>(null);
   const loginBusy = useRef(false);
   const loadOverview = useCallback(async () => {
-    try { setOverview(await api('/admin/api/overview')); } catch (e) { if ((e as any).status !== 401) toast((e as Error).message, 'err'); }
+    try {
+      const data = await api('/admin/api/overview');
+      setOverview(data);
+      // A fresh installation starts with no providers. Send the user directly
+      // to provider setup instead of showing an empty dashboard.
+      if (data?.providers?.configured === 0 && (!location.hash || location.hash === '#overview')) {
+        location.hash = 'config';
+      }
+    } catch (e) {
+      if ((e as any).status !== 401) toast((e as Error).message, 'err');
+    }
   }, [toast]);
   useEffect(() => {
     let cancelled = false;
@@ -98,14 +108,14 @@ function Shell() {
       }
     }).catch((error) => {
       if (cancelled) return;
-      // Older servers did not expose /auth/status; fall back to the legacy key form.
-      setAuth({ loading: false, initialized: true, method: 'configured_key' });
+      // Keep the login form visible so the error can be shown to the user.
+      setAuth({ loading: false, initialized: true, method: 'password' });
       setLoginError((error as Error).message || '无法读取网关初始化状态');
     });
     return () => { cancelled = true; };
   }, []);
   useEffect(() => {
-    const unauthorized = () => { setKey(''); setOverview(null); setLoginError('密码或管理密钥无效，会话已失效，请重新输入。'); };
+    const unauthorized = () => { setKey(''); setOverview(null); setLoginError('管理员密码无效，会话已失效，请重新输入。'); };
     window.addEventListener('gateway-unauthorized', unauthorized);
     return () => window.removeEventListener('gateway-unauthorized', unauthorized);
   }, []);
@@ -169,7 +179,7 @@ function Shell() {
     sessionStorage.removeItem(ADMIN_STORAGE_KEY);
     setKey('');
     setOverview(null);
-    setLoginError(auth.method === 'password' ? '已锁定。请输入管理员密码以继续。' : '已锁定。输入管理密钥以继续。');
+    setLoginError('已锁定。请输入管理员密码以继续。');
   }
   const catalog = overview?.catalog;
   const stale = catalog ? catalog.stale || catalog.fetchedAtMs === 0 : false;
@@ -184,8 +194,6 @@ function Shell() {
         : <ConfigPage tick={tick} />;
   const loggedIn = !!key && auth.initialized && !auth.loading;
   const showLoginOverlay = !loggedIn;
-  const isPasswordMode = auth.method === 'password';
-  const toggleVisibilityLabel = isPasswordMode || !auth.initialized ? '显示或隐藏密码' : '显示或隐藏密钥';
   return (
     <>
       <div className="ambient ambient-a" /><div className="ambient ambient-b" />
@@ -238,9 +246,9 @@ function Shell() {
           ) : (
             <form onSubmit={login}>
               <div className="eyebrow">个人 AI 网关</div><h2>进入你的控制室</h2>
-              <p className="muted">{isPasswordMode ? '请输入你第一次打开面板时设置的管理员密码。登录状态只保存在当前标签页的会话存储中，关闭标签页后需要重新输入。' : '输入配置中的 gateway.admin_key 或环境变量 GATEWAY_ADMIN_KEY。密钥只保存在当前标签页的会话存储中，不会写入浏览器持久存储。'}</p>
-              <label className="field-label" htmlFor="adminKeyInput">{isPasswordMode ? '管理员密码' : '管理密钥'}</label>
-              <div className="key-input-wrap"><input id="adminKeyInput" ref={keyInput} type={showKey ? 'text' : 'password'} autoComplete={isPasswordMode ? 'current-password' : 'off'} placeholder={isPasswordMode ? '请输入管理员密码' : '请输入管理密钥'} required /><button type="button" className="icon-btn" onClick={() => setShowKey((v) => !v)} aria-label={toggleVisibilityLabel}>◉</button></div>
+              <p className="muted">请输入你第一次打开面板时设置的管理员密码。登录状态只保存在当前标签页的会话存储中，关闭标签页后需要重新输入。</p>
+              <label className="field-label" htmlFor="adminKeyInput">管理员密码</label>
+              <div className="key-input-wrap"><input id="adminKeyInput" ref={keyInput} type={showKey ? 'text' : 'password'} autoComplete="current-password" placeholder="请输入管理员密码" required /><button type="button" className="icon-btn" onClick={() => setShowKey((v) => !v)} aria-label="显示或隐藏密码">◉</button></div>
               {loginError && <div className="form-error" role="alert">{loginError}</div>}
               <button className="btn btn-primary btn-block" type="submit">解锁面板 <span aria-hidden="true">→</span></button>
               <div className="login-foot">只连接你自己的网关 · 不保存提示词与补全正文</div>

@@ -129,7 +129,7 @@ beforeAll(async () => {
     customProvider('none-quota', { api_key: 'none-key', quota: { adapter: 'none' } }),
   ];
   const text = YAML.stringify({
-    gateway: { client_keys: ['gw'], admin_key: 'admin', data_dir: '/tmp/quota-test' },
+    gateway: { client_keys: ['gw'], data_dir: '/tmp/quota-test' },
     providers,
   });
   config = parseConfigText(text, { sourcePath: '/tmp/quota-test/config.yaml', env: {} });

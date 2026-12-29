@@ -213,13 +213,19 @@ async function main() {
   check(dedicated.status === 200 && dedicated.body.choices[0].message.content.includes('qwen-e2e'), 'dedicated provider API /p/<provider>/v1/chat/completions works');
 
   // 5) Control-room assets + admin API logs/stats/providers reflecting real requests.
-  const admin = { 'x-admin-key': ADMIN_KEY };
   const html = await request(`${gatewayUrl}/admin`);
   check(html.status === 200 && html.text.includes('AI 控制室') && html.text.includes('/admin/assets/app.js'), 'admin panel HTML is served');
   const appJs = await request(`${gatewayUrl}/admin/assets/app.js`);
   check(appJs.status === 200 && ['年度用量日历', '请求结果构成', '响应延迟分布', '/admin/api/quota'].every((marker) => appJs.text.includes(marker)), 'panel bundle renders the localized ECharts calendar, analytics charts and quota cards');
   const unauthorized = await request(`${gatewayUrl}/admin/api/logs`);
   check(unauthorized.status === 401, 'admin API rejects unauthenticated access');
+  const authStatus = await request(`${gatewayUrl}/admin/api/auth/status`);
+  check(authStatus.status === 200 && authStatus.body.initialized === false && authStatus.body.setupRequired === true, 'fresh gateway requires the first-run administrator password setup');
+  const authSetup = await request(`${gatewayUrl}/admin/api/auth/setup`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: ADMIN_KEY }),
+  });
+  check(authSetup.status === 200 && authSetup.body.initialized === true && authSetup.body.method === 'password', 'first-run administrator password is persisted as a scrypt hash');
+  const admin = { 'x-admin-key': ADMIN_KEY };
   const logsResponse = await request(`${gatewayUrl}/admin/api/logs?limit=20`, { headers: admin });
   check(logsResponse.status === 200 && logsResponse.body.total >= 3, 'admin log list contains the e2e requests');
   const chatLog = logsResponse.body.items.find((row) => row.requestId === chatRequestId);
