@@ -1,0 +1,39 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ai-provider-gateway:local
+    container_name: ai-provider-gateway
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_BIND_PORT:-8787}:8787"
+    env_file:
+      - .env
+    environment:
+      CONFIG_FILE: /config/config.yaml
+      GATEWAY_HOST: 0.0.0.0
+      # The host port is GATEWAY_BIND_PORT; inside the container always use 8787
+      # even if an imported config.yaml was written for another local port.
+      GATEWAY_PORT: 8787
+      GATEWAY_DATA_DIR: /data
+    volumes:
+      # Named volumes avoid single-file bind-mount rename problems when the
+      # admin panel saves config.yaml atomically. The first start seeds
+      # /config/config.yaml from config.example.yaml baked into the image.
+      - gateway-config:/config
+      - gateway-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8787/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  gateway-config:
+  gateway-data:

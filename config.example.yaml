@@ -1,0 +1,231 @@
+# ============================================================================
+# AI 控制室 · AI Provider Gateway — 示例配置
+#
+# 本地运行：
+#   cp config.example.yaml config.yaml
+#   cp .env.example .env        # 填入网关 Key 与上游凭据
+#   npm run build && npm start
+#
+# `${VAR}` / `${VAR:-default}` 会在加载配置时从进程环境（以及启动时读取的
+# .env）展开。上游凭据可以留空：对应 provider 会显示“未就绪”，但网关仍会启动。
+# 字面密钥绝不要提交到 Git；生产环境建议全部使用环境变量引用。
+# ============================================================================
+
+gateway:
+  host: "127.0.0.1"            # Docker 镜像/Compose 会用 GATEWAY_HOST=0.0.0.0 覆盖
+  port: 8787
+  data_dir: "./data"           # SQLite、WAL 文件与 models.dev 最后成功快照
+  # 对外客户端使用一个或多个网关 Key。OpenAI 客户端用 Authorization: Bearer，
+  # Anthropic 客户端用 x-api-key；两种入口都接受任意一个有效网关 Key。
+  client_keys:
+    - "${GATEWAY_CLIENT_KEY}"
+    - "${GATEWAY_CLIENT_KEY_2:-}"
+  admin_key: "${GATEWAY_ADMIN_KEY}"   # 管理面板登录密钥（与客户端 Key 分开）
+  expose_qualified_models: false      # true 时 /v1/models 也列出所有 provider/model 固定别名
+  request_timeout_ms: 120000          # 连接上游并收到响应头的超时；响应体读取也以此为首字节预算
+  stream_idle_timeout_ms: 120000      # SSE 相邻数据块之间允许的最长空闲时间
+  quota_ttl_seconds: 120              # 额度卡片成功快照的内存/持久缓存时间；面板可强制刷新
+  catalog:
+    ttl_hours: 24
+    # 也可以在这里设置 use_v2 / include_providers，但推荐用下面的环境变量开关：
+    # use_v2: false
+    # include_providers: []
+
+# ----------------------------------------------------------------------------
+# 1) 官方 / models.dev 目录中的 provider：只写 ID，目录与定价由网关自动匹配。
+#    默认 v1 目录覆盖 300+ 服务商；OAuth 订阅型目录需启用实验性 v2，见 README。
+# ----------------------------------------------------------------------------
+providers:
+  - id: openai
+    credentials:
+      api_key: "${OPENAI_API_KEY}"
+    enabled_models: "all"        # 启用该服务商目录下全部聊天模型
+    exclude_models: []           # 例如 ["gpt-5.4-nano"]，在全量启用后做黑名单排除
+    priority: 100                # 数字越大越优先；同一模型在多家可用时从高到低尝试
+    weight: 1                    # 相同 priority 内按权重加权分配；失败时尝试其余候选
+    overrides:
+      protocol: openai           # openai = Chat Completions；可改为 openai-responses
+      # base_url: "https://api.openai.com/v1"   # 不写则使用 models.dev 提示或内置官方默认值
+      # max_tokens_field: max_completion_tokens
+      # headers: { "X-Custom-Header": "value" }
+      # default_params: { "temperature": 0.2 }
+
+  - id: anthropic
+    credentials:
+      # 普通 Anthropic API Key（官方默认使用 x-api-key）。
+      api_key: "${ANTHROPIC_API_KEY}"
+      # 如果持有 Claude 订阅的 OAuth access token，可改用：
+      # access_token: "${ANTHROPIC_OAUTH_ACCESS_TOKEN}"
+      # refresh_token: "${ANTHROPIC_OAUTH_REFRESH_TOKEN:-}"
+      # expires_at: "${ANTHROPIC_OAUTH_EXPIRES_AT:-}"
+      # token_url: "https://你的刷新端点/oauth/token"
+      # client_id: "${ANTHROPIC_OAUTH_CLIENT_ID:-}"
+      # client_secret: "${ANTHROPIC_OAUTH_CLIENT_SECRET:-}"
+    enabled_models: "all"        # 也可以显式列出，例如 ["claude-opus-5", "claude-sonnet-5"]
+    exclude_models: []
+    priority: 90
+    weight: 1
+    overrides:
+      protocol: anthropic        # 原生 Anthropic Messages，入口与上游同协议时零转换透传
+      # base_url: "https://api.anthropic.com/v1"
+      # auth: x-api-key          # bearer / x-api-key / raw / none；OAuth token 自动用 Bearer
+      # quota:                   # Anthropic API Key 没有订阅额度接口；OAuth 时才可查询
+      #   adapter: anthropic-oauth
+
+  # --------------------------------------------------------------------------
+  # 2) 自定义 provider：社区目录没有的私有 / 自部署 / 小众服务商。
+  #    可直接接 vLLM、LM Studio、llama.cpp、企业内网网关等。
+  #    custom: true 时模型列表由你维护，不需要伪造 models.dev 条目。
+  # --------------------------------------------------------------------------
+  - id: my-local-vllm
+    name: "我的本地 vLLM"
+    custom: true
+    base_url: "http://192.168.1.10:8000/v1"
+    protocol: openai             # openai / anthropic / openai-responses
+    api_key: "not-needed"        # 本地无鉴权可写任意占位值，或设置 auth: none
+    # auth: none
+    priority: 30
+    weight: 1
+    # headers: { "X-Team": "personal" }
+    # default_params: { "top_p": 0.95 }
+    models:
+      - name: "qwen3-72b"       # 调用的真实模型 ID；客户端用这个 ID 或别名请求
+        display_name: "Qwen3 72B (local)"
+        reasoning: true
+        tool_call: true
+        context_window: 131072
+        max_output_tokens: 16384
+        cost:                   # 可选：美元 / 百万 tokens；不写则估算成本显示“缺少定价”
+          input: 0
+          output: 0
+      - name: "llama-4-70b"
+        reasoning: false
+        tool_call: true
+        cost: { input: 0.15, output: 0.6 }
+    # 专属 API：
+    #   OpenAI 客户端 base URL = http://网关:8787/p/my-local-vllm/v1
+    #   Anthropic 客户端 base URL = http://网关:8787/p/my-local-vllm
+    # 指向该 provider 的请求会锁定在它上面，不参与全局优先级/权重选择；
+    # 客户端协议与上游 protocol 不同时仍会自动翻译（包括流式）。
+    #
+    # 自定义 JSON 额度接口（可选，用于任意私有账单/配额服务）：
+    # quota:
+    #   adapter: generic
+    #   endpoint: "https://internal.example/api/my-quota"
+    #   auth: bearer                # bearer / raw / x-api-key / none
+    #   headers: { "X-Account": "personal" }
+    #   currency: CNY
+    #   plan_path: "data.plan.name"
+    #   balance:
+    #     path: "data.total_remaining"
+    #     label: "账户余额"
+    #     currency: "CNY"
+    #     breakdown: { "现金余额": "data.cash", "赠金": "data.bonus" }
+    #   windows:
+    #     - id: five_hour
+    #       label: "5 小时滚动"
+    #       path: "data.limits.5h.used"
+    #       limit_path: "data.limits.5h.limit"
+    #       unit: credits           # percent / credits / tokens / requests / usd
+    #       reset_path: "data.limits.5h.resets_at"
+    #       duration_seconds: 18000
+    #     - id: weekly
+    #       label: "每周"
+    #       path: "data.limits.weekly.used"
+    #       limit_path: "data.limits.weekly.limit"
+    #       unit: credits
+    #       reset_path: "data.limits.weekly.resets_at"
+    #       duration_seconds: 604800
+
+# ----------------------------------------------------------------------------
+# 路由别名：客户端可以用左侧别名调用；右侧可以是模型名，或 provider/model。
+# provider/model 会优先固定到该 provider / 该模型；同名冲突时 /v1/models 还会
+# 自动列出 provider/model 形式的固定 ID。provider 内也可以写 model_aliases。
+# ----------------------------------------------------------------------------
+model_aliases:
+  local-fast: "my-local-vllm/qwen3-72b"
+  claude-default: "anthropic/claude-sonnet-5"
+  # 多个 provider 都有同名模型时，未加前缀的模型名仍可调用，并按 priority/weight
+  # 选路与降级；provider/model 则固定到指定服务商。alias 会覆盖同名直连。
+
+# ============================================================================
+# 可选：订阅型 / 第三方服务商示例（去掉注释并按需启用）
+#
+# 使用 OAuth 订阅目录时，在 .env 中设置：
+#   USE_MODELS_DEV_V2=true
+#   INCLUDE_PROVIDERS=openai-codex,openai-chatgpt,google-ai-plan
+# 注意：v2 是实验性目录；列出 provider 只代表模型元数据可用，OAuth 登录/令牌
+# 获取由你完成，网关不内嵌任何第三方 OAuth 应用的 client secret。
+# ============================================================================
+#
+#  # ChatGPT / Codex 订阅（需 v2 include openai-codex）
+#  - id: openai-codex
+#    credentials:
+#      access_token: "${CHATGPT_ACCESS_TOKEN}"
+#      account_id: "${CHATGPT_ACCOUNT_ID:-}"      # 可选，发送 chatgpt-account-id
+#      # refresh_token / expires_at / token_url / client_id / client_secret 可选
+#    enabled_models: "all"
+#    priority: 80
+#    overrides:
+#      quota: { adapter: openai-codex }           # 5 小时 + 每周窗口、Credits 余额
+#
+#  # Claude 订阅牌（与上面的 API Key provider 分开，避免互相覆盖）
+#  - id: anthropic-sub
+#    name: "Claude 订阅"
+#    custom: true
+#    base_url: "https://api.anthropic.com/v1"
+#    protocol: anthropic
+#    auth: bearer
+#    credentials:
+#      access_token: "${ANTHROPIC_OAUTH_ACCESS_TOKEN}"
+#      refresh_token: "${ANTHROPIC_OAUTH_REFRESH_TOKEN:-}"
+#      expires_at: "${ANTHROPIC_OAUTH_EXPIRES_AT:-}"
+#      token_url: "${ANTHROPIC_OAUTH_TOKEN_URL:-}"
+#      client_id: "${ANTHROPIC_OAUTH_CLIENT_ID:-}"
+#    models:
+#      - name: "claude-sonnet-5"
+#        cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 }
+#    quota:
+#      adapter: anthropic-oauth                   # 5 小时、每周、Opus 周窗口、按量超额
+#
+#  # OpenCode Go：5 小时滚动 / 每周 / 每月比例窗口
+#  - id: opencode-go
+#    credentials: { api_key: "${OPENCODE_GO_API_KEY}" }
+#    enabled_models: "all"
+#    overrides:
+#      base_url: "https://opencode.ai/inference/go/openai/v1"
+#      protocol: openai
+#      quota: { adapter: opencode }               # 也可显式 endpoint
+#
+#  # Command Code：5 小时 / 每周窗口 + 月度 Credits 余额 + 套餐周期
+#  # 额度读取使用官方 CLI 同源的 /alpha 只读接口，未公开文档，可能随服务更新失效。
+#  - id: commandcode
+#    credentials: { api_key: "${CMD_API_KEY}" }
+#    enabled_models: "all"
+#    overrides:
+#      protocol: openai
+#      quota: { adapter: commandcode }
+#
+#  # OpenRouter：Key 限额、今日/本周/本月花费、账户 Credits
+#  - id: openrouter
+#    credentials: { api_key: "${OPENROUTER_API_KEY}" }
+#    enabled_models: "all"
+#    overrides:
+#      quota: { adapter: openrouter }
+#
+#  # DeepSeek / Moonshot / Z.AI / Kimi For Coding / MiniMax / GitHub Copilot 等
+#  # 都按 provider id 自动选择内置适配器，也可在 overrides.quota 显式指定：
+#  #   - id: deepseek
+#  #     credentials: { api_key: "${DEEPSEEK_API_KEY}" }
+#  #     enabled_models: "all"
+#  #   - id: zai-coding-plan
+#  #     credentials: { api_key: "${ZAI_API_KEY}" }
+#  #     enabled_models: "all"
+#  #     overrides:
+#  #       protocol: openai
+#  #       quota: { adapter: zai-coding }       # 5 小时、每周、MCP 工具月额度
+#  #   - id: github-copilot
+#  #     credentials: { api_key: "${COPILOT_GITHUB_TOKEN}" }
+#  #     enabled_models: "all"
+#  #     overrides:
+#  #       quota: { adapter: github-copilot }   # 实验性内部配额接口

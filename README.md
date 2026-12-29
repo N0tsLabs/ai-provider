@@ -1,0 +1,176 @@
+# AI 控制室 · AI Provider Gateway
+
+一个轻量、可自托管的个人 AI API 统一网关。把多个服务商的模型收拢到**一个地址、一组网关密钥**后面，同时对外提供 OpenAI 兼容与 Anthropic 兼容接口。
+
+> Node.js 22 · TypeScript · Fastify · React 19 · ECharts 6 · SQLite
+
+## 界面预览
+
+![中控台总览](docs/screenshots/dashboard.png)
+
+| 用量分析 | 对话测试 |
+| :---: | :---: |
+| ![用量分析](docs/screenshots/analytics.png) | ![对话测试](docs/screenshots/chat.png) |
+| 按时间、模型、协议、延迟与成本拆分 | 使用真实网关接口的 SSE 流式测试 |
+
+| 接入地址与模型目录 | 请求日志 |
+| :---: | :---: |
+| ![接入地址与模型目录](docs/screenshots/access-models.png) | ![请求日志](docs/screenshots/logs.png) |
+| 搜索模型、复制模型名称、查看来源与优先级 | 客户端来源、延迟、令牌用量与估算成本 |
+
+> 截图使用隔离环境中的演示数据，不包含真实密钥或请求记录。
+
+## 特性
+
+- **统一入口**：OpenAI Chat Completions、Responses、Anthropic Messages 与合并后的 `/v1/models`。
+- **多服务商路由**：同名模型按优先级选择，同优先级按权重分配，失败自动降级；支持服务商专属入口与模型别名。
+- **协议转换**：OpenAI Chat、OpenAI Responses、Anthropic Messages 之间双向转换，覆盖流式、工具调用、推理内容、图片与用量。
+- **服务商管理**：在面板中添加、编辑服务商，测试连接并勾选启用模型；支持自定义服务商、本地模型与模型目录。
+- **ECharts 中控台**：今日 / 本周 / 本月用量趋势、令牌构成、模型 / 服务商 / 客户端排行、协议与结果分布、延迟分布、成本构成，以及年度用量日历。
+- **请求日志**：按服务商、模型、状态、协议筛选；记录延迟、用量、成本与客户端软件来源，支持实时刷新。
+- **对话测试**：选择任意已启用模型发送消息，流式显示回复与思考过程，可停止、清空与复制。
+- **个人使用体验**：浅色 / VS Code 深色主题、中文界面、单进程运行、无 Redis 或外部数据库依赖。
+
+## 快速开始
+
+### Docker Compose（推荐）
+
+需要 Docker Engine / Docker Desktop 与 Compose v2。
+
+```bash
+cp .env.example .env       # 填写网关密钥与上游凭据
+docker compose up -d --build
+docker compose ps
+```
+
+访问 `http://127.0.0.1:8787/admin`，使用 `.env` 中的 `GATEWAY_ADMIN_KEY` 登录。停止服务：
+
+```bash
+docker compose down
+```
+
+- 容器内部固定监听 `8787`，宿主机端口由 `.env` 的 `GATEWAY_BIND_PORT` 控制。
+- `gateway-config` 命名卷保存配置，`gateway-data` 命名卷保存 SQLite 日志与模型缓存。
+- 首次启动使用示例配置；之后可以直接在管理面板中配置服务商与模型。
+- 升级时重新执行 `docker compose up -d --build`，命名卷中的数据会保留。
+
+### 本地运行
+
+需要 Node.js 22.5 或更高版本。
+
+```bash
+npm ci
+cp .env.example .env
+cp config.example.yaml config.yaml
+# 编辑 .env 与 config.yaml，填写网关密钥和至少一个上游服务商
+npm run build
+npm start
+```
+
+启动后：
+
+| 用途 | 地址 / 凭据 |
+| --- | --- |
+| 管理面板 | `http://127.0.0.1:8787/admin` |
+| OpenAI 兼容接口 | `http://127.0.0.1:8787/v1` |
+| Anthropic 兼容接口 | `http://127.0.0.1:8787`（SDK 自动追加 `/v1/messages`） |
+| 模型列表 | `GET /v1/models` |
+| 健康检查 | `GET /healthz` |
+| 客户端密钥 | `gateway.client_keys` 中的任意一个 |
+| 管理密钥 | `gateway.admin_key` |
+
+> Windows PowerShell 可用 `Copy-Item .env.example .env` 与 `Copy-Item config.example.yaml config.yaml` 复制模板。
+
+### 环境变量
+
+完整模板见 [.env.example](.env.example)。
+
+| 变量 | 说明 |
+| --- | --- |
+| `GATEWAY_CLIENT_KEY` | 调用网关的客户端密钥 |
+| `GATEWAY_CLIENT_KEY_2` | 可选的第二个客户端密钥 |
+| `GATEWAY_ADMIN_KEY` | 管理面板与 `/admin/api/*` 的管理密钥 |
+| `GATEWAY_BIND_PORT` | Docker Compose 映射到宿主机的端口 |
+| `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 等 | 供 `config.yaml` 中 `${VAR}` 引用的上游凭据 |
+
+## 配置简介
+
+网关默认读取项目根目录的 `config.yaml`，模板见 [config.example.yaml](config.example.yaml)。示例配置展示了多服务商、启用模型子集、优先级、权重、别名与额度查询等配置。最小示例如下：
+
+```yaml
+providers:
+  - id: openai
+    credentials:
+      api_key: "${OPENAI_API_KEY}"
+    enabled_models: "all"
+    priority: 100
+
+  - id: anthropic
+    credentials:
+      api_key: "${ANTHROPIC_API_KEY}"
+    enabled_models: "all"
+    priority: 90
+```
+
+- `priority` 越大越优先。例如两个服务商都能提供同一模型时，先使用优先级更高的；请求失败会继续降级到下一家。
+- `enabled_models` 可以是 `"all"`，也可以只列出需要的模型。
+- 凭据写 `${VAR}` 并在 `.env` 中提供，避免把密钥直接写进配置文件。
+- 完整的配置说明在 [config.example.yaml](config.example.yaml) 的注释中，也可以在管理面板的「服务商与模型」中在线配置。
+
+## 接口
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /v1/chat/completions` | OpenAI Chat Completions，支持流式与工具调用 |
+| `POST /v1/responses` | OpenAI Responses API |
+| `POST /v1/messages` | Anthropic Messages API |
+| `GET /v1/models` | 合并后的模型列表，支持 OpenAI 与 Anthropic 响应格式 |
+| `/p/<providerId>/v1/...` | 指定服务商的专属入口 |
+| `/admin` | 管理面板 |
+
+客户端认证支持 `Authorization: Bearer <网关密钥>` 与 `x-api-key: <网关密钥>`。
+
+## 开发与测试
+
+```bash
+npm run dev         # tsx watch 后端（管理面板需先 npm run build）
+npm run typecheck   # 前后端 TypeScript 检查
+npm test            # 构建前端并运行 Vitest
+npm run test:e2e    # 构建产物端到端测试（本地 mock 上游）
+```
+
+当前测试包含 5 个测试文件、63 个用例，全部离线运行。测试覆盖协议转换、流式传输、路由降级、配置热加载、额度适配、统计与 UI 工具函数；浏览器验收覆盖 ECharts 渲染、主题重绘、日历阈值与响应式布局。
+
+## 项目结构
+
+```text
+src/
+  gateway.ts, app.ts, server.ts     Fastify 网关与协议调度
+  config/, catalog/, providers/     配置、models.dev 目录、服务商与路由
+  protocols/                        协议转换、SSE 与用量归一化
+  quota/, storage/, admin/          额度适配、SQLite 与管理员 API
+admin/src/                          React 管理面板源码
+docs/screenshots/                   README 截图
+test/                               自动化测试与 mock 上游
+scripts/e2e.mjs                     构建产物端到端测试
+```
+
+## 数据与隐私
+
+- 日志只保存请求元数据、用量与延迟，**不保存提示词、回复正文、原始请求 / 响应体或上游密钥**。
+- 客户端来源从 `User-Agent`、常见的 `x-*` 与追踪请求头解析；`Authorization`、`Cookie`、API Key、Token 等敏感头会被过滤。
+- 网关自身是 HTTP 服务，公网部署时请放在 HTTPS 反向代理之后，并使用强随机密钥。
+- **不要提交或分享 `.env`、真实 `config.yaml`、`data/` 或日志。** 它们已在 `.gitignore` 与 `.dockerignore` 中排除。
+
+## 参与贡献
+
+欢迎提交 Issue 和 Pull Request。提交前请运行：
+
+```bash
+npm run typecheck
+npm test
+```
+
+## 许可证
+
+[MIT License](LICENSE) © 2026 N0tsLabs

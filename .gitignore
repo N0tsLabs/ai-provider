@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-admin/
+data/
+config.yaml
+config/
+.env
+.env.*
+!.env.example
+.research/
+coverage/
+logs/
+*.log
+*.tgz
+.DS_Store
+Thumbs.db

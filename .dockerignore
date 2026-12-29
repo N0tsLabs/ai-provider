@@ -1,0 +1,17 @@
+node_modules
+dist
+dist-admin
+data
+.research
+.env
+.env.*
+!.env.example
+config
+config.yaml
+public
+test
+coverage
+.git
+.gitignore
+*.log
+*.tgz
