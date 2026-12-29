@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { Icon } from '../icons';
 import { ProviderDialog } from '../components/ProviderDialog';
+import { AliasGroupEditor, type AliasCandidate, type AliasGroupDraft } from '../components/AliasGroupEditor';
 import { useToast } from '../components/Toast';
 import { clone, fmtInt, fmtShortTime, isPlainObject, providerPalette } from '../utils';
 
@@ -70,6 +71,14 @@ function YamlAdvanced({ onBack }: { onBack: () => void }) {
     </>
   );
 }
+function normalizeAliasTargets(value: any): string[] {
+  const entries = Array.isArray(value) ? value : [value];
+  return entries.map((entry) => {
+    if (typeof entry === 'string') return entry.trim();
+    if (isPlainObject(entry)) return `${entry.provider || ''}/${entry.model || ''}`;
+    return '';
+  }).filter((target): target is string => typeof target === 'string' && target.length > 0);
+}
 export function ConfigPage({ tick }: { tick: number }) {
   const { toast } = useToast();
   const [doc, setDoc] = useState<any>(null);
@@ -80,15 +89,18 @@ export function ConfigPage({ tick }: { tick: number }) {
   const [dialog, setDialog] = useState<{ initial: any | null; nonce: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [aliasRows, setAliasRows] = useState<Array<{ key: string; value: string }>>([]);
+  const [aliasRows, setAliasRows] = useState<AliasGroupDraft[]>([]);
+  const [aliasCandidates, setAliasCandidates] = useState<AliasCandidate[]>([]);
+  const [aliasBusy, setAliasBusy] = useState(false);
   const nonce = useRef(0);
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const [d, c, p] = await Promise.all([api('/admin/api/config-document'), api('/admin/api/catalog'), api('/admin/api/providers')]);
+      const [d, c, p, aliasData] = await Promise.all([api('/admin/api/config-document'), api('/admin/api/catalog'), api('/admin/api/providers'), api('/admin/api/alias-candidates')]);
       setDoc(d.document); setVersion(d.version); setCatalog(c.providers || []); setRuntime(p.providers || []);
+      setAliasCandidates(aliasData.candidates || []);
       const aliases = isPlainObject(d.document.model_aliases) ? d.document.model_aliases : {};
-      setAliasRows(Object.entries(aliases).map(([key, v]: any) => ({ key, value: typeof v === 'string' ? v : `${v?.provider || ''}/${v?.model || ''}` })));
+      setAliasRows(Object.entries(aliases).map(([key, value]) => ({ key, targets: normalizeAliasTargets(value) })));
       setLoading(false);
     } catch (e) { if ((e as any).status !== 401) { setError((e as Error).message); setLoading(false); } }
   }, []);
@@ -100,11 +112,20 @@ export function ConfigPage({ tick }: { tick: number }) {
     catch (e) { toast(`删除失败：${(e as Error).message}`, 'err', 4000); }
   }
   async function saveAliases() {
-    const aliases: Record<string, string> = {};
-    for (const row of aliasRows) { const key = row.key.trim(), value = row.value.trim(); if (!key && !value) continue; if (!key || !value) { toast('别名和目标都不能为空；不需要的行请移除。', 'err', 3500); return; } if (key in aliases) { toast(`别名 "${key}" 重复了。`, 'err', 3500); return; } aliases[key] = value; }
+    if (aliasBusy) return;
+    const aliases: Record<string, string[]> = {};
+    for (const row of aliasRows) {
+      const key = row.key.trim();
+      if (!key) { toast('别名组名称不能为空；不需要的组请删除。', 'err', 3500); return; }
+      if (row.targets.length === 0) { toast(`别名组 "${key}" 至少需要选择一个模型。`, 'err', 3500); return; }
+      if (key in aliases) { toast(`别名组 "${key}" 重复了。`, 'err', 3500); return; }
+      aliases[key] = row.targets;
+    }
     const next = clone(doc); if (Object.keys(aliases).length) next.model_aliases = aliases; else delete next.model_aliases;
-    try { const r = await api('/admin/api/config-document', { method: 'PUT', body: { document: next, expectedVersion: version } }); toast(`模型别名已保存并热加载 · v${r.version}`, 'ok', 2800); await load(); }
-    catch (e) { toast(`保存别名失败：${(e as Error).message}`, 'err', 4000); }
+    setAliasBusy(true);
+    try { const r = await api('/admin/api/config-document', { method: 'PUT', body: { document: next, expectedVersion: version } }); toast(`模型别名组已保存并热加载 · v${r.version}`, 'ok', 2800); await load(); }
+    catch (e) { toast(`保存别名组失败：${(e as Error).message}`, 'err', 4000); }
+    finally { setAliasBusy(false); }
   }
   if (viewMode === 'yaml') return <YamlAdvanced onBack={() => { setViewMode('visual'); void load(); }} />;
   if (loading) return <><div className="skeleton" style={{ height: 86, borderRadius: 18, marginBottom: 16 }} /><div className="skeleton" style={{ height: 190, borderRadius: 18, marginBottom: 16 }} /><div className="skeleton" style={{ height: 260, borderRadius: 18 }} /></>;
@@ -121,12 +142,7 @@ export function ConfigPage({ tick }: { tick: number }) {
         {configured.length === 0 ? <div className="config-empty"><div className="empty-state"><div className="empty-icon">＋</div><strong>还没有服务商</strong><p>点击「+ 添加服务商」：选择 models.dev 中的 OpenAI / Anthropic / 第三方服务商，或者添加自定义 vLLM。填好 API 密钥并勾选模型，保存后马上可以请求。</p></div><div style={{ display: 'flex', justifyContent: 'center' }}><button type="button" className="btn btn-primary" onClick={() => setDialog({ initial: null, nonce: ++nonce.current })}>+ 添加第一个服务商</button></div></div>
           : <div className="config-provider-list">{configured.map((pc: any) => <ProviderCard key={pc.id} pc={pc} runtime={runtimeById.get(pc.id)} onEdit={() => setDialog({ initial: pc, nonce: ++nonce.current })} onDelete={() => void deleteProvider(pc.id)} />)}</div>}
       </section>
-      {configured.length > 0 && <section className="card aliases-card">
-        <div className="card-header"><div><div className="card-title">模型别名 <span className="badge">可选</span></div><div className="card-sub">给真实模型起一个更好记的名字，客户端就可以用别名请求。目标写 <code>provider/model</code>（固定服务商）或裸模型 ID（按优先级路由）。</div></div><button type="button" className="btn btn-sm" onClick={() => setAliasRows((rows) => [...rows, { key: '', value: '' }])}>+ 添加别名</button></div>
-        {aliasRows.length === 0 ? <div className="muted" style={{ fontSize: 11.5 }}>还没有别名。例如添加 <code>fast → my-local-vllm/qwen3-72b</code>，客户端即可直接请求 <code>fast</code>。</div>
-          : <div className="table-wrap"><table className="alias-table" style={{ width: '100%' }}><tbody>{aliasRows.map((row, i) => <tr key={i}><td><input className="input" data-alias-key value={row.key} placeholder="别名，例如 fast" onChange={(e) => setAliasRows((rows) => rows.map((r, idx) => idx === i ? { ...r, key: e.target.value } : r))} /></td><td className="alias-arrow">→</td><td><input className="input" data-alias-value value={row.value} placeholder="目标，例如 openai/gpt-5.4 或模型 ID" onChange={(e) => setAliasRows((rows) => rows.map((r, idx) => idx === i ? { ...r, value: e.target.value } : r))} /></td><td className="alias-actions"><button type="button" className="btn btn-sm btn-danger-soft" onClick={() => setAliasRows((rows) => rows.filter((_, idx) => idx !== i))}>移除</button></td></tr>)}</tbody></table></div>}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}><button type="button" className="btn btn-primary btn-sm" onClick={() => void saveAliases()}>保存别名</button></div>
-      </section>}
+      {configured.length > 0 && <AliasGroupEditor groups={aliasRows} setGroups={setAliasRows} candidates={aliasCandidates} onSave={() => void saveAliases()} saving={aliasBusy} />}
       {dialog && <ProviderDialog key={`${dialog.nonce}-${dialog.initial?.id || 'new'}`} initial={dialog.initial} catalog={catalog} onClose={() => setDialog(null)} onSaved={(v, message) => { setDialog(null); toast(message, 'ok', 3200); void load(); }} />}
     </>
   );

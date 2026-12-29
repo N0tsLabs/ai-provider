@@ -66,6 +66,7 @@ export interface GatewayModelInfo {
   candidates: Array<{ providerId: string; modelId: string; priority: number }>;
   isAlias?: boolean;
   aliasTarget?: string;
+  aliasTargets?: string[];
   isProviderQualified?: boolean;
 }
 
@@ -293,7 +294,7 @@ function epochFromDate(date: string | undefined): number {
 
 export class RouterState {
   readonly providers = new Map<string, ProviderRuntime>();
-  readonly aliases: Record<string, string>;
+  readonly aliases: Record<string, string[]>;
   readonly models: GatewayModelInfo[];
   private readonly bare = new Map<string, Candidate[]>();
   private readonly pinned = new Map<string, Candidate>();
@@ -305,7 +306,7 @@ export class RouterState {
   constructor(config: ParsedConfig, catalog: CatalogSnapshot) {
     this.config = config;
     this.catalog = catalog;
-    this.aliases = { ...config.modelAliases };
+    this.aliases = Object.fromEntries(Object.entries(config.modelAliases).map(([alias, targets]) => [alias, [...targets]]));
     for (const pc of config.providers) {
       const cp = pc.custom ? null : catalog.providers[pc.id] ?? null;
       const runtime = buildProviderRuntime(pc, cp, catalog, config.settings);
@@ -360,15 +361,16 @@ export class RouterState {
         }
       }
     }
-    for (const [alias, target] of Object.entries(this.aliases)) {
-      const resolved = this.resolveRaw(target, true, new Set([alias]));
+    for (const [alias, targets] of Object.entries(this.aliases)) {
+      const resolved = this.resolveRaw(alias, true, new Set());
       if (!resolved || resolved.length === 0) continue;
       const top = resolved[0]!;
       addInfo(infoFromCandidate(alias, top, {
-        displayName: `${alias} → ${target}`,
+        displayName: targets.length === 1 ? `${alias} → ${targets[0]}` : `${alias} · ${resolved.length} 个模型候选`,
         ownedBy: resolved.length > 1 ? 'gateway' : top.provider.id,
         isAlias: true,
-        aliasTarget: target,
+        aliasTarget: targets.join(' / '),
+        aliasTargets: [...targets],
         candidates: resolved.map((candidate) => ({
           providerId: candidate.provider.id,
           modelId: candidate.model.upstreamId,
@@ -381,10 +383,23 @@ export class RouterState {
   }
 
   private resolveRaw(requested: string, preferPinned: boolean, seenAliases: Set<string>): Candidate[] | null {
-    if (this.aliases[requested] && !seenAliases.has(requested)) {
+    const aliasTargets = this.aliases[requested];
+    if (aliasTargets && aliasTargets.length > 0 && !seenAliases.has(requested)) {
       const nextSeen = new Set(seenAliases);
       nextSeen.add(requested);
-      return this.resolveRaw(this.aliases[requested]!, true, nextSeen);
+      const combined: Candidate[] = [];
+      const seen = new Set<string>();
+      for (const target of aliasTargets) {
+        const resolved = this.resolveRaw(target, true, nextSeen);
+        if (!resolved) continue;
+        for (const candidate of resolved) {
+          const key = `${candidate.provider.id}/${candidate.model.upstreamId}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          combined.push(candidate);
+        }
+      }
+      return combined.length > 0 ? combined.sort(sortByPriority) : null;
     }
     if (preferPinned) {
       const pinned = this.tryPinned(requested);
@@ -408,14 +423,20 @@ export class RouterState {
       if (!provider || !provider.ready) return null;
       let modelId = requested;
       if (requested.startsWith(`${pinnedProvider}/`)) modelId = requested.slice(pinnedProvider.length + 1);
-      const aliasTarget = this.aliases[requested];
-      if (aliasTarget) {
-        const rawTarget = aliasTarget.startsWith(`${pinnedProvider}/`) ? aliasTarget.slice(pinnedProvider.length + 1) : aliasTarget;
-        const dedicated = this.dedicatedPinned.get(`${pinnedProvider}/${rawTarget}`);
-        if (dedicated) {
-          return { requestedModel: requested, exposedId: requested, candidates: [dedicated], isAlias: true, aliasUsed: requested, pinned: true };
+      const aliasTargets = this.aliases[requested];
+      if (aliasTargets && aliasTargets.length > 0) {
+        const dedicatedCandidates: Candidate[] = [];
+        const seen = new Set<string>();
+        for (const target of aliasTargets) {
+          const rawTarget = target.startsWith(`${pinnedProvider}/`) ? target.slice(pinnedProvider.length + 1) : target;
+          if (target.includes('/') && !target.startsWith(`${pinnedProvider}/`)) continue;
+          const dedicated = this.dedicatedPinned.get(`${pinnedProvider}/${rawTarget}`);
+          if (dedicated && !seen.has(rawTarget)) { seen.add(rawTarget); dedicatedCandidates.push(dedicated); }
         }
-        const resolved = this.resolveRaw(aliasTarget, true, new Set([requested]));
+        if (dedicatedCandidates.length > 0) {
+          return { requestedModel: requested, exposedId: requested, candidates: dedicatedCandidates, isAlias: true, aliasUsed: requested, pinned: true };
+        }
+        const resolved = this.resolveRaw(requested, true, new Set());
         const own = resolved?.filter((candidate) => candidate.provider.id === pinnedProvider);
         if (!own || own.length === 0) return null;
         return {
@@ -437,19 +458,19 @@ export class RouterState {
         pinned: true,
       };
     }
-    const aliasTarget = this.aliases[requested];
+    const aliasTargets = this.aliases[requested];
     const seen = new Set<string>([requested]);
     const candidates = this.resolveRaw(requested, false, new Set());
     if (!candidates || candidates.length === 0) return null;
-    const isPinnedRequest = candidates.length === 1 && !this.bare.has(requested) && this.tryPinned(requested) !== null && !aliasTarget;
+    const isPinnedRequest = candidates.length === 1 && !this.bare.has(requested) && this.tryPinned(requested) !== null && !aliasTargets;
     const exactBareExists = this.bare.has(requested);
     return {
       requestedModel: requested,
       exposedId: requested,
       candidates,
-      isAlias: !!aliasTarget,
-      ...(aliasTarget ? { aliasUsed: requested } : {}),
-      pinned: !!aliasTarget ? false : (isPinnedRequest || (!exactBareExists && candidates.length === 1)),
+      isAlias: !!aliasTargets,
+      ...(aliasTargets ? { aliasUsed: requested } : {}),
+      pinned: !!aliasTargets ? false : (isPinnedRequest || (!exactBareExists && candidates.length === 1)),
     };
   }
 

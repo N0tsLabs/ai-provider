@@ -340,27 +340,41 @@ function objectOrUndefined(value: unknown): Obj | undefined {
   return isObj(value) ? value : undefined;
 }
 
-function parseAliases(raw: unknown, issues: string[]): Record<string, string> {
+function parseAliasTarget(target: unknown, label: string, issues: string[]): string | null {
+  if (typeof target === 'string' && target.trim()) return target.trim();
+  if (isObj(target)) {
+    const provider = typeof target.provider === 'string' ? target.provider.trim() : '';
+    const model = typeof target.model === 'string' ? target.model.trim() : '';
+    if (provider && model) return `${provider}/${model}`;
+    issues.push(`${label} needs string target or {provider, model}`);
+    return null;
+  }
+  issues.push(`${label} must be a target model string, {provider, model}, or a list of targets`);
+  return null;
+}
+
+/** Single target (backward compatible) or an array of targets (many-to-one alias group). */
+function parseAliases(raw: unknown, issues: string[]): Record<string, string[]> {
   if (raw === undefined || raw === null) return {};
   if (!isObj(raw)) {
     issues.push('model_aliases must be a mapping');
     return {};
   }
-  const out: Record<string, string> = {};
-  for (const [alias, target] of Object.entries(raw)) {
+  const out: Record<string, string[]> = {};
+  for (const [alias, value] of Object.entries(raw)) {
     if (!alias.trim()) {
       issues.push('model_aliases keys must be non-empty');
       continue;
     }
-    if (typeof target === 'string' && target.trim()) out[alias.trim()] = target.trim();
-    else if (isObj(target)) {
-      const provider = typeof target.provider === 'string' ? target.provider.trim() : '';
-      const model = typeof target.model === 'string' ? target.model.trim() : '';
-      if (provider && model) out[alias.trim()] = `${provider}/${model}`;
-      else issues.push(`model_aliases.${alias} needs string target or {provider, model}`);
-    } else {
-      issues.push(`model_aliases.${alias} must be a target model string or {provider, model}`);
+    const entries = Array.isArray(value) ? value : [value];
+    const targets: string[] = [];
+    if (entries.length === 0) issues.push(`model_aliases.${alias} must contain at least one target`);
+    for (let index = 0; index < entries.length; index++) {
+      const target = parseAliasTarget(entries[index], Array.isArray(value) ? `model_aliases.${alias}[${index}]` : `model_aliases.${alias}`, issues);
+      if (target && !targets.includes(target)) targets.push(target);
     }
+    if (targets.length > 0) out[alias.trim()] = targets;
+    else if (entries.length > 0) issues.push(`model_aliases.${alias} has no valid targets`);
   }
   return out;
 }
@@ -450,10 +464,13 @@ export function parseConfigText(text: string, options: LoadConfigOptions = {}): 
     if (!provider.model_aliases) continue;
     for (const [alias, model] of Object.entries(provider.model_aliases)) {
       if (!alias.trim() || !model.trim()) continue;
-      if (modelAliases[alias] && modelAliases[alias] !== `${provider.id}/${model}`) {
+      const target = `${provider.id}/${model}`;
+      const existing = modelAliases[alias];
+      if (existing && !(existing.length === 1 && existing[0] === target)) {
         issues.push(`Alias "${alias}" is defined more than once`);
+      } else if (!existing) {
+        modelAliases[alias] = [target];
       }
-      modelAliases[alias] = `${provider.id}/${model}`;
     }
   }
 

@@ -44,10 +44,32 @@ describe('YAML configuration, environment interpolation and secret redaction', (
     expect(path.basename(parsed.settings.dataDir)).toBe('store');
     expect(parsed.providers[0]!.credentials?.api_key).toBe('');
     expect(parsed.providers[1]).toMatchObject({ overrides: { headers: { 'X-Org': 'acme' }, quota: { endpoint: 'https://quota.example/team-7', headers: { Authorization: 'Bearer q-secret' } }, auth: 'none' } });
-    expect(parsed.modelAliases).toEqual({ fast: 'my-custom/m2' });
+    expect(parsed.modelAliases).toEqual({ fast: ['my-custom/m2'] });
     // Provider-scoped aliases are merged into the global alias table.
     const scoped = parseConfigText(configText({ providers: [{ id: 'p', custom: true, base_url: 'http://x/v1', protocol: 'openai', api_key: 'k', models: ['m'], model_aliases: { quick: 'm' } }] }), { env: {} });
-    expect(scoped.modelAliases).toEqual({ quick: 'p/m' });
+    expect(scoped.modelAliases).toEqual({ quick: ['p/m'] });
+  });
+
+  it('parses many-to-one alias groups with strings, provider/model targets and {provider, model} objects while keeping legacy single aliases', () => {
+    const text = configText({
+      model_aliases: {
+        DeepSeek: ['deepseek/deepseek-chat', 'openrouter/deepseek-chat', { provider: 'local', model: 'deepseek-r1' }, 'deepseek/deepseek-chat'],
+        legacy: 'openai/gpt-alt',
+      },
+    });
+    const parsed = parseConfigText(text, { env: {} });
+    expect(parsed.modelAliases).toEqual({
+      DeepSeek: ['deepseek/deepseek-chat', 'openrouter/deepseek-chat', 'local/deepseek-r1'],
+      legacy: ['openai/gpt-alt'],
+    });
+    const invalid = configText({ model_aliases: { empty: [], bad: [123, { provider: 'p' }] } });
+    let caught: ConfigValidationError | null = null;
+    try { parseConfigText(invalid, { env: {} }); } catch (error) { caught = error as ConfigValidationError; }
+    expect(caught).toBeInstanceOf(ConfigValidationError);
+    const joined = caught!.issues.join('\n');
+    expect(joined).toContain('model_aliases.empty must contain at least one target');
+    expect(joined).toContain('model_aliases.bad[0]');
+    expect(joined).toContain('model_aliases.bad[1]');
   });
 
   it('prefers USE_MODELS_DEV_V2 / INCLUDE_PROVIDERS environment switches over YAML catalog settings', () => {

@@ -224,7 +224,7 @@ export interface ParsedConfig {
   rawYaml: string;
   settings: GatewaySettings;
   providers: ProviderConfig[];
-  modelAliases: Record<string, string>;
+  modelAliases: Record<string, string[]>;
   sourcePath: string;
 }
 

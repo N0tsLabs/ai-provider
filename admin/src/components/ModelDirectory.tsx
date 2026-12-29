@@ -38,7 +38,7 @@ export function ModelDirectory({ data }: { data: any }) {
     return models.filter((m) => {
       if (providerFilter && !(m.sources || []).some((s: any) => s.providerId === providerFilter)) return false;
       if (!q) return true;
-      const haystack = [m.id, m.displayName, m.aliasTarget || '', ...(m.sources || []).flatMap((s: any) => [s.providerId, s.providerName, s.modelId])].join(' ').toLowerCase();
+      const haystack = [m.id, m.displayName, m.aliasTarget || '', ...(m.aliasTargets || []), ...(m.sources || []).flatMap((s: any) => [s.providerId, s.providerName, s.modelId])].join(' ').toLowerCase();
       return haystack.includes(q);
     });
   }, [models, query, providerFilter]);
@@ -96,7 +96,7 @@ export function ModelDirectory({ data }: { data: any }) {
                     <CopyButton value={m.id} label={`模型名称 ${m.id}`} className="model-id-copy" />
                     <button type="button" className="btn btn-sm model-test-btn" disabled={testingIds.has(m.id)} onClick={() => void quickTest(m.id)} title="用最小请求检查模型是否连通并测量延迟，只消耗极少 token"><Icon name="latency" size={12} />{testingIds.has(m.id) ? '测试中…' : '测试'}</button>
                     <button type="button" className="btn btn-sm model-chat-btn" onClick={() => testModel(m.id)} title={`在对话测试中使用 ${m.id}`}><Icon name="chat" size={12} />对话测试</button>
-                    {m.isAlias && <span className="badge violet" title={`别名 → ${m.aliasTarget}`}>别名 → {m.aliasTarget}</span>}
+                    {m.isAlias && <span className="badge violet" title={`别名组：${(m.aliasTargets?.length ? m.aliasTargets : [m.aliasTarget]).join(' / ')}`}>{(m.aliasTargets?.length || 0) > 1 ? `别名组 · ${m.aliasTargets.length} 个模型` : `别名 → ${m.aliasTarget}`}</span>}
                     {m.isProviderQualified && <span className="badge info">固定服务商</span>}
                     {m.conflict && <span className="badge warn dot">重名 · 按优先级</span>}
                     {m.reasoning && <span className="model-mini-badge reasoning">推理</span>}

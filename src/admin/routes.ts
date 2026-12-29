@@ -338,6 +338,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
       ownedBy: info.ownedBy,
       isAlias: info.isAlias === true,
       aliasTarget: info.aliasTarget ?? null,
+      aliasTargets: info.aliasTargets ?? [],
       isProviderQualified: info.isProviderQualified === true,
       reasoning: info.reasoning === true,
       toolCall: info.toolCall === true,
@@ -380,6 +381,27 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
       return;
     }
     return result;
+  });
+
+  // Provider-qualified model choices for building many-to-one alias groups.
+  app.get('/admin/api/alias-candidates', async () => {
+    const router = getRouter();
+    const candidates: any[] = [];
+    for (const provider of router.providers.values()) {
+      if (!provider.ready) continue;
+      for (const model of provider.models) {
+        candidates.push({
+          target: `${provider.id}/${model.upstreamId}`,
+          providerId: provider.id,
+          providerName: provider.name,
+          modelId: model.upstreamId,
+          displayName: model.catalog.name,
+          reasoning: model.catalog.reasoning === true,
+          toolCall: model.catalog.toolCall === true,
+        });
+      }
+    }
+    return { candidates: candidates.sort((a, b) => a.providerName.localeCompare(b.providerName) || a.modelId.localeCompare(b.modelId)) };
   });
 
   app.get('/admin/api/catalog', async () => {
