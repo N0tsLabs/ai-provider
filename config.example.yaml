@@ -1,10 +1,8 @@
 # ============================================================================
 # AI 控制室 · AI Provider Gateway — 示例配置
 #
-# 本地运行：
-#   cp config.example.yaml config.yaml
-#   cp .env.example .env        # 填入网关 Key 与上游凭据
-#   npm run build && npm start
+# 直接执行 npm start 时，如缺少 .env 或 config.yaml 会自动生成默认文件。
+# 本文件是包含多种服务商写法与高级字段的完整示例，按需复制为 config.yaml 后修改。
 #
 # `${VAR}` / `${VAR:-default}` 会在加载配置时从进程环境（以及启动时读取的
 # .env）展开。上游凭据可以留空：对应 provider 会显示“未就绪”，但网关仍会启动。
@@ -13,14 +11,16 @@
 
 gateway:
   host: "127.0.0.1"            # Docker 镜像/Compose 会用 GATEWAY_HOST=0.0.0.0 覆盖
-  port: 8787
+  # 监听端口不在这里配置：请在 .env 中修改 GATEWAY_PORT（默认 8787）
   data_dir: "./data"           # SQLite、WAL 文件与 models.dev 最后成功快照
   # 对外客户端使用一个或多个网关 Key。OpenAI 客户端用 Authorization: Bearer，
   # Anthropic 客户端用 x-api-key；两种入口都接受任意一个有效网关 Key。
   client_keys:
     - "${GATEWAY_CLIENT_KEY}"
     - "${GATEWAY_CLIENT_KEY_2:-}"
-  admin_key: "${GATEWAY_ADMIN_KEY}"   # 管理面板登录密钥（与客户端 Key 分开）
+  # 管理员密码：不配置时，首次打开管理面板由你在网页中设置并加密保存。
+  # 可选：沿用固定管理密钥方式时取消注释（密钥也可只放在环境变量 GATEWAY_ADMIN_KEY）。
+  # admin_key: "${GATEWAY_ADMIN_KEY}"
   expose_qualified_models: false      # true 时 /v1/models 也列出所有 provider/model 固定别名
   request_timeout_ms: 120000          # 连接上游并收到响应头的超时；响应体读取也以此为首字节预算
   stream_idle_timeout_ms: 120000      # SSE 相邻数据块之间允许的最长空闲时间

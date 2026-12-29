@@ -342,8 +342,8 @@ export async function makeTempDir(prefix = 'ai-gateway-test-'): Promise<string> 
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
 }
 
-export function makeTestConfig(base: string, opts: { adminKey?: string; clientKeys?: string[]; anthropicAccessToken?: string } = {}): string {
-  const adminKey = opts.adminKey ?? 'admin-test-key';
+export function makeTestConfig(base: string, opts: { adminKey?: string | null; clientKeys?: string[]; anthropicAccessToken?: string } = {}): string {
+  const adminKey = opts.adminKey === undefined ? 'admin-test-key' : opts.adminKey;
   const clientKeys = opts.clientKeys ?? ['gw-test-key', 'gw-second-key'];
   return [
     'gateway:',
@@ -351,7 +351,7 @@ export function makeTestConfig(base: string, opts: { adminKey?: string; clientKe
     '  port: 8787',
     '  data_dir: ./data',
     `  client_keys: ${JSON.stringify(clientKeys)}`,
-    `  admin_key: ${JSON.stringify(adminKey)}`,
+    ...(adminKey === null ? [] : [`  admin_key: ${JSON.stringify(adminKey)}`]),
     '  request_timeout_ms: 5000',
     '  stream_idle_timeout_ms: 5000',
     '  quota_ttl_seconds: 120',

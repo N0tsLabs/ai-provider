@@ -30,6 +30,7 @@
 - **请求日志**：按服务商、模型、状态、协议筛选；记录延迟、用量、成本与客户端软件来源，支持实时刷新。
 - **对话测试**：选择任意已启用模型发送消息，流式显示回复与思考过程，可停止、清空与复制。
 - **个人使用体验**：浅色 / VS Code 深色主题、中文界面、单进程运行、无 Redis 或外部数据库依赖。
+- **开箱即用**：`npm start` 发现缺少构建产物时自动构建，缺少 `.env` / `config.yaml` 时自动生成安全默认文件；管理员密码在首次打开面板时由你自行设置。
 
 ## 快速开始
 
@@ -38,12 +39,12 @@
 需要 Docker Engine / Docker Desktop 与 Compose v2。
 
 ```bash
-cp .env.example .env       # 填写网关密钥与上游凭据
+cp .env.example .env       # 将 GATEWAY_CLIENT_KEY 改为随机长字符串；其他上游凭据按需填写
 docker compose up -d --build
 docker compose ps
 ```
 
-访问 `http://127.0.0.1:8787/admin`，使用 `.env` 中的 `GATEWAY_ADMIN_KEY` 登录。停止服务：
+访问 `http://127.0.0.1:8787/admin`，**首次打开时在网页中设置自己的管理员密码**，以后使用该密码登录。停止服务：
 
 ```bash
 docker compose down
@@ -60,12 +61,16 @@ docker compose down
 
 ```bash
 npm ci
-cp .env.example .env
-cp config.example.yaml config.yaml
-# 编辑 .env 与 config.yaml，填写网关密钥和至少一个上游服务商
-npm run build
 npm start
 ```
+
+`npm ci` 后直接运行 `npm start` 即可（缺少构建产物时会自动构建，不需要手动执行 `npm run build`）：
+
+- 如果缺少 `dist/` 或 `dist-admin/` 构建产物，会自动构建后端与管理面板。
+- 如果缺少 `.env`，会自动生成随机客户端密钥，并写入默认端口 `8787`。需要改端口时只改 `.env` 的 `GATEWAY_PORT` 后重启。
+- 如果缺少 `config.yaml`，会自动生成可直接启动的最小配置。
+- 已有 `.env`、`config.yaml` 不会被覆盖；真实配置和密钥仍由你掌控。
+- 首次打开管理面板时没有默认密码：由你在网页中填写管理员密码并确认。密码以加盐哈希保存到 `data/admin-auth.json`，之后每次登录和重启都继续使用这个密码。
 
 启动后：
 
@@ -77,9 +82,7 @@ npm start
 | 模型列表 | `GET /v1/models` |
 | 健康检查 | `GET /healthz` |
 | 客户端密钥 | `gateway.client_keys` 中的任意一个 |
-| 管理密钥 | `gateway.admin_key` |
-
-> Windows PowerShell 可用 `Copy-Item .env.example .env` 与 `Copy-Item config.example.yaml config.yaml` 复制模板。
+| 管理员密码 | 首次打开管理面板时在网页中自行设置（之后就是这个密码） |
 
 ### 环境变量
 
@@ -89,13 +92,14 @@ npm start
 | --- | --- |
 | `GATEWAY_CLIENT_KEY` | 调用网关的客户端密钥 |
 | `GATEWAY_CLIENT_KEY_2` | 可选的第二个客户端密钥 |
-| `GATEWAY_ADMIN_KEY` | 管理面板与 `/admin/api/*` 的管理密钥 |
+| `GATEWAY_PORT` | 网关监听端口，默认 `8787`；修改 `.env` 后重启生效 |
 | `GATEWAY_BIND_PORT` | Docker Compose 映射到宿主机的端口 |
+| `GATEWAY_ADMIN_KEY` | 可选：固定管理密钥（兼容旧方式）；不设置则使用网页首次设置的管理员密码 |
 | `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 等 | 供 `config.yaml` 中 `${VAR}` 引用的上游凭据 |
 
 ## 配置简介
 
-网关默认读取项目根目录的 `config.yaml`，模板见 [config.example.yaml](config.example.yaml)。示例配置展示了多服务商、启用模型子集、优先级、权重、别名与额度查询等配置。最小示例如下：
+网关默认读取项目根目录的 `config.yaml`。首次启动会自动生成最小配置；需要完整示例时可参考 [config.example.yaml](config.example.yaml)，其中展示了多服务商、启用模型子集、优先级、权重、别名与额度查询等配置。最小示例如下：
 
 ```yaml
 providers:
@@ -139,7 +143,7 @@ npm test            # 构建前端并运行 Vitest
 npm run test:e2e    # 构建产物端到端测试（本地 mock 上游）
 ```
 
-当前测试包含 5 个测试文件、63 个用例，全部离线运行。测试覆盖协议转换、流式传输、路由降级、配置热加载、额度适配、统计与 UI 工具函数；浏览器验收覆盖 ECharts 渲染、主题重绘、日历阈值与响应式布局。
+当前测试包含 8 个测试文件、69 个用例，全部离线运行。测试覆盖协议转换、流式传输、路由降级、配置热加载、额度适配、统计、UI 工具函数、首次启动自动生成文件、管理员密码哈希保存与验证；浏览器验收覆盖首次设置密码、退出 / 重新登录、ECharts 渲染、主题重绘、日历阈值与响应式布局。
 
 ## 项目结构
 
@@ -159,6 +163,7 @@ scripts/e2e.mjs                     构建产物端到端测试
 
 - 日志只保存请求元数据、用量与延迟，**不保存提示词、回复正文、原始请求 / 响应体或上游密钥**。
 - 客户端来源从 `User-Agent`、常见的 `x-*` 与追踪请求头解析；`Authorization`、`Cookie`、API Key、Token 等敏感头会被过滤。
+- 管理员密码只以加盐 `scrypt` 哈希保存在 `data/admin-auth.json`，不保存明文。忘记密码时停止网关、删除该文件后重启，即可重新在网页中设置。
 - 网关自身是 HTTP 服务，公网部署时请放在 HTTPS 反向代理之后，并使用强随机密钥。
 - **不要提交或分享 `.env`、真实 `config.yaml`、`data/` 或日志。** 它们已在 `.gitignore` 与 `.dockerignore` 中排除。
 

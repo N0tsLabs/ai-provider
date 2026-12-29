@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsup src/server.ts --format esm --target node22 --out-dir dist --clean --sourcemap && vite build --config admin/vite.config.ts",
+    "prestart": "node scripts/ensure-build.mjs",
     "start": "node dist/server.js",
     "pretest": "npm run build",
     "typecheck": "tsc --noEmit && tsc -p admin/tsconfig.json --noEmit",

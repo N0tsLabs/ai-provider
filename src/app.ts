@@ -9,6 +9,7 @@ import { QuotaService } from './quota/quota.js';
 import { GatewayService, type InferenceRouteOptions } from './gateway.js';
 import { buildRouter, type RouterState } from './providers/router.js';
 import { registerAdminRoutes } from './admin/routes.js';
+import { AdminAuth } from './admin/auth.js';
 import { errorEnvelope, errorTypeFor, redactSecrets, type ErrorProtocol } from './protocols/errors.js';
 import { TranslationError } from './protocols/ir.js';
 import type { ClientProtocol, ParsedConfig } from './types.js';
@@ -34,6 +35,7 @@ export interface GatewayRuntime {
   db: GatewayDatabase;
   quota: QuotaService;
   gateway: GatewayService;
+  adminAuth: AdminAuth;
   getRouter: () => RouterState;
   close: () => Promise<void>;
 }
@@ -95,6 +97,8 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Gatew
   );
   if (!options.catalog && options.startCatalog !== false) await catalog.init();
   const db = new GatewayDatabase(path.join(settings.dataDir, 'gateway.sqlite'));
+  const adminAuth = new AdminAuth(settings.dataDir);
+  await adminAuth.init();
   let router: RouterState = buildRouter(initialConfig, catalog.getSnapshot());
   const getRouter = (): RouterState => router;
   const quota = new QuotaService(getRouter, db, settings.quotaTtlMs, fetchImpl);
@@ -196,6 +200,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Gatew
     db,
     quota,
     gateway,
+    adminAuth,
     getRouter,
     startedAt: Date.now(),
     version: VERSION,
@@ -265,7 +270,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Gatew
       }
     }
   };
-  return { app, configManager, catalog, db, quota, gateway, getRouter, close };
+  return { app, configManager, catalog, db, quota, gateway, adminAuth, getRouter, close };
 }
 
 export { VERSION, clientFamily, protocolForPath };

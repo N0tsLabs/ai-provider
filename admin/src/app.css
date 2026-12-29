@@ -1289,3 +1289,11 @@ html[data-theme="light"] .cal-cell[data-level="5"] { background: #146c35; border
   .overview-section-head { align-items: flex-start; }
   .echart-donut-center strong { font-size: 18px; }
 }
+
+/* First-run administrator password setup / login */
+.login-card form { margin: 0; }
+.login-card .field-label { margin-top: 14px; }
+.login-card .form-error { margin-top: 10px; }
+.login-card .btn-block { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.login-card .btn-block:disabled { opacity: .7; cursor: wait; }
+.login-loading { min-height: 132px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--muted); font-size: 12px; }

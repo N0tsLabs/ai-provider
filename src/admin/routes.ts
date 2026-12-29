@@ -6,6 +6,7 @@ import type { RouterState, ProviderRuntime } from '../providers/router.js';
 import type { QuotaService, QuotaCard } from '../quota/quota.js';
 import type { GatewayDatabase, StatsRow } from '../storage/database.js';
 import { probeUpstreamModels, type ProbeInput } from '../providers/probe.js';
+import { AdminAuth, AdminAuthError, ADMIN_PASSWORD_MIN_LENGTH, type AdminAuthState } from './auth.js';
 
 export interface AdminDeps {
   configManager: ConfigManager;
@@ -13,6 +14,7 @@ export interface AdminDeps {
   db: GatewayDatabase;
   quota: QuotaService;
   gateway: GatewayService;
+  adminAuth: AdminAuth;
   getRouter: () => RouterState;
   startedAt: number;
   version: string;
@@ -54,9 +56,10 @@ function adminError(status: number, message: string, code: string, type = 'inval
 }
 
 export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void {
-  const { configManager, catalog, db, quota, gateway, getRouter, startedAt, version } = deps;
+  const { configManager, catalog, db, quota, gateway, adminAuth, getRouter, startedAt, version } = deps;
   const adminKey = () => configManager.getConfig().settings.adminKey;
-  const authorized = (request: FastifyRequest): boolean => {
+  const authState = (): AdminAuthState => adminAuth.status(adminKey());
+  const authorized = async (request: FastifyRequest): Promise<boolean> => {
     const expected = adminKey();
     const rawHeader = request.headers['x-admin-key'];
     const headerKey = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
@@ -64,20 +67,48 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
     const bearer = typeof authorization === 'string' && /^Bearer\s+/i.test(authorization) ? authorization.replace(/^Bearer\s+/i, '').trim() : undefined;
     const candidate = headerKey || bearer;
     if (!candidate) return false;
-    // Compare fixed-length digests to avoid leaking length or content timing.
-    const a = Buffer.from(candidate);
-    const b = Buffer.from(expected);
-    if (a.length !== b.length) return false;
-    let diff = 0;
-    for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
-    return diff === 0;
+    return adminAuth.verify(candidate, expected);
+  };
+  const publicAuthPath = (request: FastifyRequest): boolean => {
+    const pathname = request.url.split('?')[0];
+    return (request.method === 'GET' && pathname === '/admin/api/auth/status')
+      || (request.method === 'POST' && pathname === '/admin/api/auth/setup');
   };
   app.addHook('preHandler', async (request, reply) => {
     if (!request.url.startsWith('/admin/api/')) return;
-    if (authorized(request)) return;
+    if (publicAuthPath(request)) return;
+    if (await authorized(request)) return;
     reply.header('WWW-Authenticate', 'Bearer realm="ai-provider-admin"');
-    reply.code(401).type('application/json').send(adminError(401, '需要管理员身份验证。请通过 x-admin-key 请求头或 Authorization: Bearer <admin_key> 提供管理密钥。', 'invalid_admin_key', 'authentication_error'));
+    const state = authState();
+    if (!state.initialized) {
+      reply.code(401).type('application/json').send(adminError(401, '首次使用需要先设置管理员密码。请打开管理面板完成初始化。', 'admin_setup_required', 'authentication_error'));
+      return reply;
+    }
+    reply.code(401).type('application/json').send(adminError(401, '管理员密码或管理密钥无效，请重新输入。', 'invalid_admin_key', 'authentication_error'));
     return reply;
+  });
+
+  app.get('/admin/api/auth/status', async () => {
+    const state = authState();
+    return { ...state, minPasswordLength: ADMIN_PASSWORD_MIN_LENGTH, maxPasswordLength: 256 };
+  });
+
+  app.post('/admin/api/auth/setup', async (request, reply) => {
+    const body = request.body as { password?: unknown } | undefined;
+    if (!body || typeof body.password !== 'string') {
+      reply.code(400).send(adminError(400, '请求体必须是 JSON，并且包含字符串字段 password。', 'invalid_admin_setup'));
+      return;
+    }
+    try {
+      await adminAuth.setup(body.password, adminKey());
+      return { ok: true, initialized: true, method: 'password' };
+    } catch (error) {
+      if (error instanceof AdminAuthError) {
+        reply.code(error.statusCode).send(adminError(error.statusCode, error.message, error.code, error.statusCode === 409 ? 'conflict_error' : 'invalid_request_error'));
+        return;
+      }
+      throw error;
+    }
   });
 
   app.get('/admin/api/overview', async () => {

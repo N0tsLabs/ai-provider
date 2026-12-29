@@ -12,6 +12,14 @@ import { ThemeProvider, useTheme } from './theme';
 import { fmtInt } from './utils';
 
 type Route = 'overview' | 'playground' | 'access' | 'analytics' | 'logs' | 'config';
+interface AuthState {
+  loading: boolean;
+  initialized: boolean;
+  method: 'password' | 'configured_key' | null;
+  setupRequired?: boolean;
+  minPasswordLength?: number;
+  maxPasswordLength?: number;
+}
 const META: Record<Route, { title: string; eyebrow: string }> = {
   overview: { title: '总览', eyebrow: '个人控制室 · 数据总览' },
   playground: { title: '对话测试', eyebrow: '个人控制室 · 对话测试' },
@@ -67,16 +75,37 @@ function Shell() {
   const [overview, setOverview] = useState<any>(null);
   const [tick, setTick] = useState(0);
   const [loginError, setLoginError] = useState('');
+  const [auth, setAuth] = useState<AuthState>({ loading: true, initialized: false, method: null });
+  const [setupError, setSetupError] = useState('');
+  const [setupBusy, setSetupBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const keyInput = useRef<HTMLInputElement>(null);
+  const confirmInput = useRef<HTMLInputElement>(null);
   const loginBusy = useRef(false);
   const loadOverview = useCallback(async () => {
     try { setOverview(await api('/admin/api/overview')); } catch (e) { if ((e as any).status !== 401) toast((e as Error).message, 'err'); }
   }, [toast]);
   useEffect(() => {
-    const unauthorized = () => { setKey(''); setOverview(null); setLoginError('管理密钥失效或已变更，请重新输入。'); };
+    let cancelled = false;
+    api<AuthState>('/admin/api/auth/status').then((status) => {
+      if (cancelled) return;
+      setAuth({ ...status, loading: false });
+      if (!status.initialized) {
+        setKey('');
+        sessionStorage.removeItem(ADMIN_STORAGE_KEY);
+      }
+    }).catch((error) => {
+      if (cancelled) return;
+      // Older servers did not expose /auth/status; fall back to the legacy key form.
+      setAuth({ loading: false, initialized: true, method: 'configured_key' });
+      setLoginError((error as Error).message || '无法读取网关初始化状态');
+    });
+    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => {
+    const unauthorized = () => { setKey(''); setOverview(null); setLoginError('密码或管理密钥无效，会话已失效，请重新输入。'); };
     window.addEventListener('gateway-unauthorized', unauthorized);
     return () => window.removeEventListener('gateway-unauthorized', unauthorized);
   }, []);
@@ -85,9 +114,13 @@ function Shell() {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
-  useEffect(() => { if (key) void loadOverview(); }, [key, tick, loadOverview]);
+  useEffect(() => { if (key && auth.initialized && !auth.loading) void loadOverview(); }, [key, tick, loadOverview, auth.initialized, auth.loading]);
   useEffect(() => { document.title = `${META[route].title} · AI 控制室`; }, [route]);
-  useEffect(() => { if (!key) setTimeout(() => keyInput.current?.focus(), 80); }, [key]);
+  useEffect(() => {
+    if (auth.loading) return;
+    const timer = window.setTimeout(() => keyInput.current?.focus(), 80);
+    return () => window.clearTimeout(timer);
+  }, [key, auth.loading, auth.initialized]);
   const navigate = (next: Route) => { if (next === route) void refresh(); else location.hash = next; setSidebarOpen(false); };
   const refresh = async () => {
     if (!key || busy) { if (!key) setLoginError(''); return; }
@@ -107,7 +140,37 @@ function Shell() {
       setLoginError((e as Error).message || '认证失败'); sessionStorage.removeItem(ADMIN_STORAGE_KEY);
     } finally { loginBusy.current = false; }
   }
-  function logout() { sessionStorage.removeItem(ADMIN_STORAGE_KEY); setKey(''); setOverview(null); setLoginError('已锁定。输入管理密钥以继续。'); }
+  async function setupAdmin(event: FormEvent) {
+    event.preventDefault();
+    const password = keyInput.current?.value.trim() || '';
+    const confirmation = confirmInput.current?.value.trim() || '';
+    if (setupBusy) return;
+    setSetupError('');
+    const minLength = auth.minPasswordLength ?? 8;
+    if (password.length < minLength) { setSetupError(`管理员密码至少需要 ${minLength} 位。`); return; }
+    if (password !== confirmation) { setSetupError('两次输入的密码不一致，请重新确认。'); return; }
+    setSetupBusy(true);
+    try {
+      await api('/admin/api/auth/setup', { method: 'POST', body: { password }, keyOverride: '' });
+      sessionStorage.setItem(ADMIN_STORAGE_KEY, password);
+      setAuth({ loading: false, initialized: true, method: 'password', setupRequired: false, minPasswordLength: minLength, maxPasswordLength: auth.maxPasswordLength });
+      setKey(password);
+      if (keyInput.current) keyInput.current.value = '';
+      if (confirmInput.current) confirmInput.current.value = '';
+      setShowKey(false);
+      setLoginError('');
+      setSetupError('');
+      toast('管理员密码已设置，已进入控制室', 'ok', 2600);
+    } catch (error) {
+      setSetupError((error as Error).message || '设置管理员密码失败');
+    } finally { setSetupBusy(false); }
+  }
+  function logout() {
+    sessionStorage.removeItem(ADMIN_STORAGE_KEY);
+    setKey('');
+    setOverview(null);
+    setLoginError(auth.method === 'password' ? '已锁定。请输入管理员密码以继续。' : '已锁定。输入管理密钥以继续。');
+  }
   const catalog = overview?.catalog;
   const stale = catalog ? catalog.stale || catalog.fetchedAtMs === 0 : false;
   const catalogTitle = catalog ? (stale ? '目录可能过期' : '目录已同步') : '目录状态';
@@ -119,6 +182,10 @@ function Shell() {
     : route === 'analytics' ? <AnalyticsPage tick={tick} />
       : route === 'logs' ? <LogsPage tick={tick} />
         : <ConfigPage tick={tick} />;
+  const loggedIn = !!key && auth.initialized && !auth.loading;
+  const showLoginOverlay = !loggedIn;
+  const isPasswordMode = auth.method === 'password';
+  const toggleVisibilityLabel = isPasswordMode || !auth.initialized ? '显示或隐藏密码' : '显示或隐藏密钥';
   return (
     <>
       <div className="ambient ambient-a" /><div className="ambient ambient-b" />
@@ -145,23 +212,41 @@ function Shell() {
               <div className={`catalog-pill${stale ? ' warn' : ''}`} data-tip={pillTip}><span className={`status-dot${stale ? ' warn' : ''}`} /><span>{catalogTitle}</span></div>
               <button type="button" className="btn btn-ghost theme-toggle" onClick={toggleTheme} title={theme === 'dark' ? '切换到浅色主题' : '切换到 VS Code 深色主题'} aria-label="切换主题"><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={15} /><span>{theme === 'dark' ? '浅色' : '深色'}</span></button>
               <button className={`btn btn-ghost${busy ? ' spin' : ''}`} disabled={busy} onClick={() => void refresh()}><Icon name="refresh" size={15} /><span>刷新</span></button>
-              <button className="avatar-btn" title="清除本会话的管理密钥" onClick={logout}>◈</button>
+              <button className="avatar-btn" title="清除本会话的管理员登录状态" onClick={logout}>◈</button>
             </div>
           </header>
-          <div id="view" className="view" aria-live="polite">{key ? <div key={`${route}-${tick}`} className="page-enter">{page}</div> : null}</div>
+          <div id="view" className="view" aria-live="polite">{loggedIn ? <div key={`${route}-${tick}`} className="page-enter">{page}</div> : null}</div>
         </main>
       </div>
-      <div className={`overlay login-overlay${key ? '' : ' show-login'}`} hidden={!!key}>
-        <form className="login-card" onSubmit={login}>
+      <div className={`overlay login-overlay${showLoginOverlay ? ' show-login' : ''}`} hidden={!showLoginOverlay}>
+        <div className="login-card">
           <div className="login-logo"><svg viewBox="0 0 64 64"><path d="M32 9 52 20.5v23L32 55 12 43.5v-23z" fill="none" stroke="currentColor" strokeWidth="3.2" /><circle cx="32" cy="32" r="6" fill="currentColor" /><path d="M32 19v7M32 38v7M20 25l6 3.5M38 35.5l6 3.5M44 25l-6 3.5M26 35.5l-6 3.5" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" /></svg></div>
-          <div className="eyebrow">个人 AI 网关</div><h2>进入你的控制室</h2>
-          <p className="muted">输入配置中的 <code>gateway.admin_key</code>。密钥只保存在本标签页的会话存储中，不会写入浏览器持久存储，也不会发送给第三方。</p>
-          <label className="field-label" htmlFor="adminKeyInput">管理密钥</label>
-          <div className="key-input-wrap"><input id="adminKeyInput" ref={keyInput} type={showKey ? 'text' : 'password'} autoComplete="current-password" placeholder="请输入管理密钥" required /><button type="button" className="icon-btn" onClick={() => setShowKey((v) => !v)} aria-label="显示或隐藏密钥">◉</button></div>
-          {loginError && <div className="form-error">{loginError}</div>}
-          <button className="btn btn-primary btn-block" type="submit">解锁面板 <span aria-hidden="true">→</span></button>
-          <div className="login-foot">只连接你自己的网关 · 不保存提示词与补全正文</div>
-        </form>
+          {auth.loading ? (
+            <div className="login-loading"><span className="combobox-spinner" aria-label="读取中" /><span>正在检查网关初始化状态…</span></div>
+          ) : !auth.initialized ? (
+            <form onSubmit={setupAdmin}>
+              <div className="eyebrow">首次使用 · 初始化</div><h2>设置管理员密码</h2>
+              <p className="muted">这是你第一次打开管理面板。请设置一个只有你知道的管理员密码，以后进入控制室都使用这个密码。</p>
+              <label className="field-label" htmlFor="adminSetupPassword">管理员密码</label>
+              <div className="key-input-wrap"><input id="adminSetupPassword" ref={keyInput} type={showKey ? 'text' : 'password'} autoComplete="new-password" placeholder={`至少 ${auth.minPasswordLength ?? 8} 位，建议包含字母、数字和符号`} minLength={auth.minPasswordLength ?? 8} maxLength={auth.maxPasswordLength ?? 256} required onChange={() => { if (setupError) setSetupError(''); }} /><button type="button" className="icon-btn" onClick={() => setShowKey((v) => !v)} aria-label="显示或隐藏密码">◉</button></div>
+              <label className="field-label" htmlFor="adminSetupConfirm">确认密码</label>
+              <div className="key-input-wrap"><input id="adminSetupConfirm" ref={confirmInput} type={showKey ? 'text' : 'password'} autoComplete="new-password" placeholder="请再次输入管理员密码" minLength={auth.minPasswordLength ?? 8} maxLength={auth.maxPasswordLength ?? 256} required onChange={() => { if (setupError) setSetupError(''); }} /><button type="button" className="icon-btn" onClick={() => setShowKey((v) => !v)} aria-label="显示或隐藏密码">◉</button></div>
+              {setupError && <div className="form-error" role="alert">{setupError}</div>}
+              <button className="btn btn-primary btn-block" type="submit" disabled={setupBusy}>{setupBusy ? '正在保存密码…' : '保存密码并进入'} {!setupBusy && <span aria-hidden="true">→</span>}</button>
+              <div className="login-foot">密码只以加盐哈希保存在本机数据库中，之后凭这个密码登录</div>
+            </form>
+          ) : (
+            <form onSubmit={login}>
+              <div className="eyebrow">个人 AI 网关</div><h2>进入你的控制室</h2>
+              <p className="muted">{isPasswordMode ? '请输入你第一次打开面板时设置的管理员密码。登录状态只保存在当前标签页的会话存储中，关闭标签页后需要重新输入。' : '输入配置中的 gateway.admin_key 或环境变量 GATEWAY_ADMIN_KEY。密钥只保存在当前标签页的会话存储中，不会写入浏览器持久存储。'}</p>
+              <label className="field-label" htmlFor="adminKeyInput">{isPasswordMode ? '管理员密码' : '管理密钥'}</label>
+              <div className="key-input-wrap"><input id="adminKeyInput" ref={keyInput} type={showKey ? 'text' : 'password'} autoComplete={isPasswordMode ? 'current-password' : 'off'} placeholder={isPasswordMode ? '请输入管理员密码' : '请输入管理密钥'} required /><button type="button" className="icon-btn" onClick={() => setShowKey((v) => !v)} aria-label={toggleVisibilityLabel}>◉</button></div>
+              {loginError && <div className="form-error" role="alert">{loginError}</div>}
+              <button className="btn btn-primary btn-block" type="submit">解锁面板 <span aria-hidden="true">→</span></button>
+              <div className="login-foot">只连接你自己的网关 · 不保存提示词与补全正文</div>
+            </form>
+          )}
+        </div>
       </div>
       <TooltipLayer />
     </>
