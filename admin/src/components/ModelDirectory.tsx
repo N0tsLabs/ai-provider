@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { Icon } from '../icons';
 import { SelectField } from './SelectField';
 import { CopyButton } from './CopyButton';
-import { fmtDuration, fmtInt, fmtTokens, providerPalette } from '../utils';
+import { fmtDuration, fmtInt, fmtTokens, groupModelsByFamily, providerPalette } from '../utils';
 
 function SourceTag({ source, rank, primary }: { source: any; rank: number; primary: boolean }) {
   const [a, b, text] = providerPalette(source.providerId);
@@ -28,6 +28,7 @@ export function ModelDirectory({ data }: { data: any }) {
   const [providerFilter, setProviderFilter] = useState('');
   const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
   const [testResults, setTestResults] = useState<Record<string, any>>({});
+  const [collapsedFamilies, setCollapsedFamilies] = useState<Set<string>>(() => new Set());
   const providerOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const m of models) for (const s of m.sources || []) map.set(s.providerId, s.providerName || s.providerId);
@@ -43,6 +44,8 @@ export function ModelDirectory({ data }: { data: any }) {
     });
   }, [models, query, providerFilter]);
   const active = query.trim() !== '' || providerFilter !== '';
+  const modelGroups = useMemo(() => groupModelsByFamily(filtered, (m: any) => m.id, (m: any) => m.displayName || ''), [filtered]);
+  useEffect(() => { setCollapsedFamilies(new Set()); }, [query, providerFilter]);
   function testModel(id: string) {
     localStorage.setItem('ai_gateway_playground_model', id);
     location.hash = 'playground';
@@ -64,7 +67,7 @@ export function ModelDirectory({ data }: { data: any }) {
       <div className="card-header">
         <div>
           <div className="card-title"><Icon name="model" /> 当前全部模型</div>
-          <div className="card-sub">模型来自所有已配置且就绪的服务商。彩色标签是模型来源；同一模型有多家可用时，按优先级从高到低路由，失败自动降级到下一家。</div>
+          <div className="card-sub">模型来自所有已配置且就绪的服务商，按名称自动归入模型系列分组。右侧彩色标签标明来源服务商与优先级；同一模型有多家可用时按优先级路由并在失败时降级。</div>
         </div>
         <div className="model-dir-stats">
           <span className="badge info"><b>{fmtInt(models.length)}</b>&nbsp;个模型</span>
@@ -88,7 +91,15 @@ export function ModelDirectory({ data }: { data: any }) {
       ) : (
         <div className="model-directory-scroll">
           <div className="model-directory-list">
-            {filtered.map((m) => (
+            {modelGroups.map((group) => {
+              const collapsed = collapsedFamilies.has(group.key);
+              return <section className="model-list-family" key={group.key}>
+                <div className="model-list-family-head">
+                  <button type="button" className="model-family-toggle" aria-expanded={!collapsed} onClick={() => setCollapsedFamilies((previous) => { const next = new Set(previous); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })}>
+                    <Icon name="chevron" size={13} /><strong>{group.label}</strong><span className="model-family-count">{fmtInt(group.models.length)} 个模型</span>
+                  </button>
+                </div>
+                {!collapsed && <div className="model-list-family-rows">{group.models.map((m: any) => (
               <article key={m.id} className={`model-directory-row${m.conflict ? ' conflict' : ''}`}>
                 <div className="model-dir-main">
                   <div className="model-dir-id-line">
@@ -122,7 +133,9 @@ export function ModelDirectory({ data }: { data: any }) {
                   ))}
                 </div>
               </article>
-            ))}
+                ))}</div>}
+              </section>;
+            })}
           </div>
         </div>
       )}

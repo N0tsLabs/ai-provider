@@ -156,6 +156,54 @@ export function updateVisibleSelection(
   return next;
 }
 
+export interface ModelFamily {
+  key: string;
+  label: string;
+}
+const MODEL_FAMILY_ALIASES: Record<string, string> = {
+  chatgpt: 'gpt', sonnet: 'claude', opus: 'claude', haiku: 'claude',
+};
+const MODEL_FAMILY_LABELS: Record<string, string> = {
+  gpt: 'GPT', claude: 'Claude', deepseek: 'DeepSeek', qwen: 'Qwen', gemini: 'Gemini',
+  llama: 'Llama', mistral: 'Mistral', mixtral: 'Mixtral', gemma: 'Gemma', grok: 'Grok',
+  kimi: 'Kimi', glm: 'GLM', minimax: 'MiniMax', doubao: '豆包', hunyuan: '混元',
+  ernie: '文心', yi: 'Yi', phi: 'Phi', command: 'Command', nova: 'Nova', palm: 'PaLM',
+  'o-series': 'OpenAI o 系列',
+};
+
+/**
+ * Infer a model family from its model ID (or display name as a fallback).
+ * Works for namespaced IDs such as "deepseek/deepseek-chat", "vendor/Claude-...",
+ * and versioned prefixes such as qwen3-235b / Llama-3.3-70B.
+ */
+export function modelFamily(id: string, displayName = ''): ModelFamily {
+  const candidates = [id, displayName].map((v) => String(v || '').trim()).filter(Boolean);
+  for (const candidate of candidates) {
+    const base = (candidate.split(/[/:]/).filter(Boolean).pop() || candidate).toLowerCase().replace(/^[@~]+/, '').replace(/^models?[-_.]/, '');
+    if (!base) continue;
+    if (/^o[1-9](?:[-_.]|$)/.test(base)) return { key: 'o-series', label: MODEL_FAMILY_LABELS['o-series']! };
+    const letters = /^[a-z]+/.exec(base)?.[0] || '';
+    const token = letters.length >= 2 ? letters : (base.split(/[-_.\s]/)[0] || base).replace(/[^a-z0-9]/g, '').replace(/\d+$/, '');
+    if (!token) continue;
+    const key = MODEL_FAMILY_ALIASES[token] || token;
+    return { key, label: MODEL_FAMILY_LABELS[key] || `${key.charAt(0).toUpperCase()}${key.slice(1)}` };
+  }
+  return { key: 'other', label: '其他模型' };
+}
+
+export interface ModelFamilyGroup<T> extends ModelFamily { models: T[] }
+/** Group models by automatically detected family; stable alphabetic ordering by label. */
+export function groupModelsByFamily<T>(models: readonly T[], getId: (model: T) => string, getName: (model: T) => string = () => ''): ModelFamilyGroup<T>[] {
+  const groups = new Map<string, ModelFamilyGroup<T>>();
+  for (const model of models) {
+    const family = modelFamily(getId(model), getName(model));
+    let group = groups.get(family.key);
+    if (!group) { group = { ...family, models: [] }; groups.set(family.key, group); }
+    group.models.push(model);
+  }
+  return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }));
+}
+
 const PALETTES = [
   ['#38dcb2', '#2bb7d9', '#b8ffe9'], ['#4cc9f0', '#6384f7', '#c4efff'],
   ['#f6c453', '#f59e0b', '#ffe6a6'], ['#a78bfa', '#818cf8', '#d9ceff'],

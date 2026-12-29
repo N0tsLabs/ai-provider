@@ -4,7 +4,7 @@ import { api } from '../api';
 import { Combobox } from './Combobox';
 import { SelectField } from './SelectField';
 import { Icon } from '../icons';
-import { clone, fmtInt, isPlainObject, updateVisibleSelection } from '../utils';
+import { clone, fmtInt, groupModelsByFamily, isPlainObject, updateVisibleSelection } from '../utils';
 import { useToast } from './Toast';
 
 type Mode = 'known' | 'custom';
@@ -30,6 +30,7 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
   const [tested, setTested] = useState<TestedModel[] | null>(initial?.custom && Array.isArray(initial.models) ? initial.models.map((m: any) => ({ id: typeof m === 'string' ? m : m.name, name: typeof m === 'object' ? m.display_name || m.name : m })) : null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set(initial?.custom && Array.isArray(initial.models) ? initial.models.map((m: any) => typeof m === 'string' ? m : m.name) : []));
   const [modelSearch, setModelSearch] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -37,6 +38,8 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
   const keyPlaceholder = isEdit && existingKey ? '已保存密钥 · 留空保持不变（可直接测试连接）' : mode === 'custom' ? '填上游 API 密钥（本地无鉴权可留空）' : '填写 API 密钥';
   const availableProviders = useMemo(() => catalog.map((p) => ({ value: p.id, label: p.name || p.id, hint: p.id !== p.name ? p.id : undefined })), [catalog]);
   const probedModels = useMemo(() => { const q = modelSearch.trim().toLowerCase(); return (tested || []).filter((m) => !q || `${m.id} ${m.name}`.toLowerCase().includes(q)); }, [tested, modelSearch]);
+  const modelGroups = useMemo(() => groupModelsByFamily(probedModels, (m) => m.id, (m) => m.name), [probedModels]);
+  useEffect(() => { setCollapsedGroups(new Set()); }, [modelSearch]);
   const targetId = isEdit ? initial.id : mode === 'known' ? providerId : customId.trim();
   const invalidate = () => { setTested(null); setSelected(new Set()); setModelSearch(''); setError(''); };
   const visibleIds = probedModels.map((m) => m.id);
@@ -193,11 +196,23 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
                   : <>当前显示全部 <b>{fmtInt(tested.length)}</b> 个模型，已选中 <b>{fmtInt(selected.size)}</b> 个。「取消全选」会取消所有模型。</>}
               </div>
               <div className="probe-select-list" role="group" aria-label="选择要配置的模型">
-                {probedModels.map((m) => <label key={m.id} className="model-option">
-                  <input type="checkbox" checked={selected.has(m.id)} onChange={(e) => { setSelected((prev) => { const next = new Set(prev); if (e.target.checked) next.add(m.id); else next.delete(m.id); return next; }); }} />
-                  <div className="model-option-body"><div className="model-option-id">{m.id}</div>{m.name && m.name !== m.id && <div className="model-option-name">{m.name}</div>}</div>
-                  {mode === 'known' && m.known === false && <span className="model-mini-badge">目录未收录 · 仍可调用</span>}
-                </label>)}
+                {modelGroups.map((group) => {
+                  const groupIds = group.models.map((m) => m.id);
+                  const groupSelected = groupIds.reduce((count, id) => count + (selected.has(id) ? 1 : 0), 0);
+                  const allSelected = groupIds.length > 0 && groupSelected === groupIds.length;
+                  const collapsed = collapsedGroups.has(group.key);
+                  return <section className={`model-family-group${collapsed ? ' collapsed' : ''}`} key={group.key}>
+                    <div className="model-family-head">
+                      <input type="checkbox" className="model-family-check" checked={allSelected} ref={(el) => { if (el) el.indeterminate = groupSelected > 0 && !allSelected; }} onChange={() => setSelected((previous) => updateVisibleSelection(previous, groupIds, !allSelected))} aria-label={`选择 ${group.label} 全组`} title={`选择 / 取消 ${group.label} 全部模型`} />
+                      <button type="button" className="model-family-toggle" onClick={() => setCollapsedGroups((previous) => { const next = new Set(previous); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })} aria-expanded={!collapsed}><Icon name="chevron" size={13} /><strong>{group.label}</strong><span className="model-family-count">{fmtInt(group.models.length)} 个模型</span><span className="model-family-selected">{groupSelected > 0 ? `已选 ${fmtInt(groupSelected)}` : '未选择'}</span></button>
+                    </div>
+                    {!collapsed && <div className="model-family-models">{group.models.map((m) => <label key={m.id} className="model-option">
+                      <input type="checkbox" checked={selected.has(m.id)} onChange={(e) => { setSelected((prev) => { const next = new Set(prev); if (e.target.checked) next.add(m.id); else next.delete(m.id); return next; }); }} />
+                      <div className="model-option-body"><div className="model-option-id">{m.id}</div>{m.name && m.name !== m.id && <div className="model-option-name">{m.name}</div>}</div>
+                      {mode === 'known' && m.known === false && <span className="model-mini-badge">目录未收录 · 仍可调用</span>}
+                    </label>)}</div>}
+                  </section>;
+                })}
                 {probedModels.length === 0 && <div className="models-empty-filter">没有匹配搜索条件的模型</div>}
               </div>
             </div>}

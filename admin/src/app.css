@@ -1377,3 +1377,21 @@ html[data-theme="light"] .cal-cell[data-level="5"] { background: #146c35; border
 .alias-no-models { padding: 18px 12px; text-align: center; color: var(--muted); font-size: 11px; }
 .alias-save-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .alias-save-hint { flex: 1; min-width: 220px; color: var(--muted); font-size: 10.5px; line-height: 1.55; }
+
+/* Auto-detected model family groups */
+.model-family-group + .model-family-group { border-top: 1px solid var(--line); }
+.model-family-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 7px; padding: 7px 9px; background: var(--panel-raised); border-bottom: 1px solid var(--line); }
+.model-family-check { width: 15px; height: 15px; accent-color: var(--mint); flex: none; cursor: pointer; }
+.model-family-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0; border: none; background: transparent; color: var(--text); font: inherit; font-size: 11.5px; text-align: left; cursor: pointer; }
+.model-family-toggle svg { width: 13px; height: 13px; color: var(--muted); transition: transform .14s ease; flex: none; }
+.model-family-group.collapsed .model-family-toggle svg { transform: rotate(-90deg); }
+.model-family-toggle strong { font-size: 11.5px; font-weight: 680; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.model-family-count { padding: 1px 6px; border-radius: 99px; background: var(--btn-bg); color: var(--muted); font-size: 9.5px; white-space: nowrap; }
+.model-family-selected { margin-left: auto; color: var(--muted); font-family: var(--mono); font-size: 9.5px; white-space: nowrap; }
+.model-family-models { padding-left: 0; }
+.model-list-family + .model-list-family { border-top: 1px solid var(--line); }
+.model-list-family-head { position: sticky; top: 0; z-index: 3; background: var(--panel-raised); border-bottom: 1px solid var(--line); }
+.model-list-family-head .model-family-toggle { width: 100%; padding: 8px 11px; font-size: 12px; }
+.model-list-family-head .model-family-toggle svg { width: 14px; height: 14px; transition: transform .14s ease; }
+.model-list-family-head .model-family-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.model-list-family-head .model-family-toggle strong { font-size: 12px; }

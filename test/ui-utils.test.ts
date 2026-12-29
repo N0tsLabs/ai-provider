@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fmtDuration, fmtNumberCompact, fmtTokens, requestCalendarLevel, updateVisibleSelection } from '../admin/src/utils.js';
+import { fmtDuration, fmtNumberCompact, fmtTokens, groupModelsByFamily, modelFamily, requestCalendarLevel, updateVisibleSelection } from '../admin/src/utils.js';
 
 describe('request calendar fixed thresholds', () => {
   it('keeps light usage light and opens each higher green tier at the exact lower bound', () => {
@@ -67,5 +67,45 @@ describe('provider model selection across multiple searches', () => {
     const updated = updateVisibleSelection(original, deepseek, true);
     expect([...original]).toEqual(['gpt-5.4']);
     expect([...updated]).toEqual(['gpt-5.4', ...deepseek]);
+  });
+});
+
+describe('automatic model family detection', () => {
+  it('groups common model families from varying names, versions, casing and vendor prefixes, plus unknown families by first word', () => {
+    const models = [
+      { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6' },
+      { id: 'anthropic/claude-fable-5-2', name: 'Claude Fable 5.2' },
+      { id: 'sonnet-4', name: 'Sonnet 4' },
+      { id: 'deepseek-chat', name: 'DeepSeek Chat' },
+      { id: 'deepseek-r1', name: 'DeepSeek R1' },
+      { id: 'deepseek/deepseek-v3.2', name: 'DeepSeek V3.2' },
+      { id: 'gpt-5.4', name: 'GPT-5.4' },
+      { id: 'gpt-4o-mini', name: 'GPT-4o mini' },
+      { id: 'chatgpt-4o-latest', name: 'ChatGPT 4o Latest' },
+      { id: 'qwen3-235b', name: 'Qwen3 235B' },
+      { id: 'qwen-max', name: 'Qwen Max' },
+      { id: 'qwen2.5-coder-32b', name: 'Qwen2.5 Coder' },
+      { id: 'models/gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
+      { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
+      { id: 'meta-llama/Llama-3.3-70B-Instruct', name: 'Llama 3.3 70B' },
+      { id: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B' },
+      { id: 'o3-mini', name: 'o3 mini' },
+      { id: 'openai/o4-mini', name: 'o4 mini' },
+      { id: 'acme-chat-1', name: 'Acme Chat 1' },
+      { id: 'acme-pro', name: 'Acme Pro' },
+    ];
+    const groups = groupModelsByFamily(models, (m) => m.id, (m) => m.name);
+    const byLabel = Object.fromEntries(groups.map((g) => [g.label, g.models.map((m) => m.id)]));
+    expect(byLabel.Claude).toEqual(['claude-sonnet-5-6', 'anthropic/claude-fable-5-2', 'sonnet-4']);
+    expect(byLabel.DeepSeek).toEqual(['deepseek-chat', 'deepseek-r1', 'deepseek/deepseek-v3.2']);
+    expect(byLabel.GPT).toEqual(['gpt-5.4', 'gpt-4o-mini', 'chatgpt-4o-latest']);
+    expect(byLabel.Qwen).toEqual(['qwen3-235b', 'qwen-max', 'qwen2.5-coder-32b']);
+    expect(byLabel.Gemini).toEqual(['models/gemini-2.5-pro', 'gemini-2.5-flash']);
+    expect(byLabel.Llama).toEqual(['meta-llama/Llama-3.3-70B-Instruct', 'llama-3.1-8b-instant']);
+    expect(byLabel['OpenAI o 系列']).toEqual(['o3-mini', 'openai/o4-mini']);
+    expect(byLabel.Acme).toEqual(['acme-chat-1', 'acme-pro']);
+    expect(groups.reduce((sum, g) => sum + g.models.length, 0)).toBe(models.length);
+    expect(modelFamily('deepseek/deepseek-chat')).toEqual({ key: 'deepseek', label: 'DeepSeek' });
+    expect(modelFamily('unknown-model-2')).toEqual({ key: 'unknown', label: 'Unknown' });
   });
 });
