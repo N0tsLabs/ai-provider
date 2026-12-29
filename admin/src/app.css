@@ -801,6 +801,8 @@ p { margin: 0; }
 .probe-select-tools { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .probe-select-tools .btn { height: 30px; padding: 0 9px; }
 .probe-select-tools .combobox-input { height: 30px; font-size: 11px; }
+.probe-selection-hint { margin: -2px 2px 8px; color: var(--muted); font-size: 10.5px; line-height: 1.55; }
+.probe-selection-hint b { color: var(--text-soft); font-family: var(--mono); font-weight: 650; }
 .probe-select-list { max-height: 224px; overflow-y: auto; border: 1px solid rgba(148,163,184,.12); border-radius: 9px; background: rgba(5,12,23,.4); }
 .probe-select-list .model-option { padding: 6px 9px; }
 .probe-select-list .model-option-id { font-size: 11px; }

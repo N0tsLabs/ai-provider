@@ -139,6 +139,23 @@ export function requestCalendarLevel(requests: any): number {
   return REQUEST_CALENDAR_THRESHOLDS.length + 1;
 }
 
+/**
+ * Apply a bulk check/uncheck only to the currently visible model IDs.
+ * Selections outside the visible search results are always preserved.
+ */
+export function updateVisibleSelection(
+  selected: ReadonlySet<string>,
+  visibleIds: readonly string[],
+  select: boolean,
+): Set<string> {
+  const next = new Set(selected);
+  for (const id of visibleIds) {
+    if (select) next.add(id);
+    else next.delete(id);
+  }
+  return next;
+}
+
 const PALETTES = [
   ['#38dcb2', '#2bb7d9', '#b8ffe9'], ['#4cc9f0', '#6384f7', '#c4efff'],
   ['#f6c453', '#f59e0b', '#ffe6a6'], ['#a78bfa', '#818cf8', '#d9ceff'],

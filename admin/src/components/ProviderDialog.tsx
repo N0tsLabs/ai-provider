@@ -4,7 +4,7 @@ import { api } from '../api';
 import { Combobox } from './Combobox';
 import { SelectField } from './SelectField';
 import { Icon } from '../icons';
-import { clone, fmtInt, isPlainObject } from '../utils';
+import { clone, fmtInt, isPlainObject, updateVisibleSelection } from '../utils';
 import { useToast } from './Toast';
 
 type Mode = 'known' | 'custom';
@@ -39,6 +39,11 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
   const probedModels = useMemo(() => { const q = modelSearch.trim().toLowerCase(); return (tested || []).filter((m) => !q || `${m.id} ${m.name}`.toLowerCase().includes(q)); }, [tested, modelSearch]);
   const targetId = isEdit ? initial.id : mode === 'known' ? providerId : customId.trim();
   const invalidate = () => { setTested(null); setSelected(new Set()); setModelSearch(''); setError(''); };
+  const visibleIds = probedModels.map((m) => m.id);
+  const visibleSelectedCount = visibleIds.reduce((count, id) => count + (selected.has(id) ? 1 : 0), 0);
+  const hasSearch = modelSearch.trim() !== '';
+  const allVisibleSelected = visibleIds.length > 0 && visibleSelectedCount === visibleIds.length;
+  const updateVisible = (select: boolean) => setSelected((previous) => updateVisibleSelection(previous, visibleIds, select));
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !testing && !saving) onClose(); };
     window.addEventListener('keydown', onKey);
@@ -179,8 +184,13 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
               <div className="probe-result-head"><span className="probe-ok"><Icon name="check" size={14} /></span><strong>连接成功 · 获取到 {fmtInt(tested.length)} 个模型</strong><span className="probe-selected-count">已选择 <b>{fmtInt(selected.size)}</b> 个</span></div>
               <div className="probe-select-tools">
                 <div className="combobox" style={{ flex: 1, minWidth: 150 }}><div className="combobox-input-wrap"><Icon name="search" size={14} className="combobox-search-icon" /><input id="probeModelSearch" className="input combobox-input" placeholder="搜索模型 ID / 名称…" value={modelSearch} onChange={(e) => setModelSearch(e.target.value)} autoComplete="off" /></div></div>
-                <button type="button" className="btn btn-sm" onClick={() => setSelected(new Set([...selected, ...probedModels.map((m) => m.id)]))}>全选{modelSearch.trim() ? '当前' : ''}</button>
-                <button type="button" className="btn btn-sm" onClick={() => { if (modelSearch.trim()) { const next = new Set(selected); for (const m of probedModels) next.delete(m.id); setSelected(next); } else setSelected(new Set()); }}>清空{modelSearch.trim() ? '当前' : ''}</button>
+                <button type="button" className="btn btn-sm" disabled={probedModels.length === 0 || allVisibleSelected} title={hasSearch ? '只全选当前搜索结果，已选中的其他模型会保留' : '选择获取到的全部模型'} onClick={() => updateVisible(true)}>{hasSearch ? '全选当前' : '全选全部'}</button>
+                <button type="button" className="btn btn-sm" disabled={visibleSelectedCount === 0} title={hasSearch ? '只取消当前搜索结果的选中状态，其他已选模型会保留' : '取消选择全部模型'} onClick={() => updateVisible(false)}>{hasSearch ? '取消当前' : '取消全选'}</button>
+              </div>
+              <div className="probe-selection-hint" aria-live="polite">
+                {hasSearch
+                  ? <>当前搜索到 <b>{fmtInt(probedModels.length)}</b> 个模型，其中已选 <b>{fmtInt(visibleSelectedCount)}</b> 个。全选 / 取消只作用于当前搜索结果，之前选中的其他模型会保留。</>
+                  : <>当前显示全部 <b>{fmtInt(tested.length)}</b> 个模型，已选中 <b>{fmtInt(selected.size)}</b> 个。「取消全选」会取消所有模型。</>}
               </div>
               <div className="probe-select-list" role="group" aria-label="选择要配置的模型">
                 {probedModels.map((m) => <label key={m.id} className="model-option">
