@@ -71,6 +71,17 @@ const fixtures: Record<string, unknown> = {
     weekly: { used: 25, cap: 150, resetAt: '2026-12-28T00:00:00.000Z' },
   } } },
   '/commandcode/alpha/billing/subscriptions': { data: { planId: 'individual-goat', status: 'active', currentPeriodEnd: future } },
+  '/commandcode-monthly/credits': {
+    data: {
+      credits: { monthlyCredits: 39.0771940076, purchasedCredits: 0, freeCredits: 0 },
+      windowLimits: {
+        limited: true, exceeded: false,
+        fiveHour: { used: 0.0438209226, cap: 14, resetAt: future },
+        weekly: { used: 14.065106615, cap: 35, resetAt: future },
+      },
+    },
+  },
+  '/commandcode-monthly/subscriptions': { data: { planId: 'individual-goat', status: 'active', currentPeriodEnd: future } },
   '/generic': { plan: { name: 'Team Pro' }, data: { balance: 88.5, cash: 60, bonus: 28.5 }, limits: {
     five_hour: { used: 12, limit: 100, resets_at: '2026-12-22T06:00:00.000Z' },
     weekly: { used: 250, limit: 500, resets_at: '2026-12-28T00:00:00.000Z' },
@@ -129,6 +140,7 @@ beforeAll(async () => {
     customProvider('minimax-coding-plan', { api_key: 'mm-key', quota: { endpoint: `${quotaBase}/minimax` } }),
     customProvider('xiaomi-token-plan-cn', { api_key: 'xm-key', quota: { endpoint: `${quotaBase}/xiaomi` } }),
     customProvider('commandcode', { api_key: 'cmd-key', quota: { endpoint: `${quotaBase}/commandcode/alpha/billing/credits` } }),
+    customProvider('commandcode-monthly', { api_key: 'cmd-month-key', quota: { adapter: 'commandcode', endpoint: `${quotaBase}/commandcode-monthly/credits` } }),
     customProvider('my-generic', { api_key: 'gen-key', quota: {
       adapter: 'generic', endpoint: `${quotaBase}/generic`, auth: 'bearer', currency: 'CNY',
       plan_path: 'plan.name',
@@ -189,7 +201,7 @@ function win(c: QuotaCard, id: string): QuotaWindow {
 
 describe('provider quota adapters normalized into different card types', () => {
   it('returns one card per configured provider, including explicit unsupported/unconfigured states', () => {
-    expect(cards).toHaveLength(27);
+    expect(cards).toHaveLength(28);
     expect(card('mystery').status).toBe('unsupported');
     expect(card('mystery').error).toContain('暂无内置额度适配器');
     expect(card('none-quota').status).toBe('unsupported');
@@ -334,6 +346,23 @@ describe('provider quota adapters normalized into different card types', () => {
     expect(creditsRequest.headers.authorization).toBe('Bearer cmd-key');
     expect(creditsRequest.headers['x-command-code-version']).toBeTruthy();
     expect(quotaRequests.some((r) => r.path === '/commandcode/alpha/billing/subscriptions')).toBe(true);
+  });
+
+  it('adds the Command Code monthly window by combining the plan allowance with monthlyCredits and validating live window caps', () => {
+    const c = card('commandcode-monthly');
+    expect(c).toMatchObject({ status: 'ok', adapter: 'commandcode', experimental: true });
+    expect(c.data?.windows.map((w) => w.id)).toEqual(['5h', '7d', '30d']);
+    const monthly = win(c, '30d');
+    const expectedUsed = 70 - 39.0771940076;
+    expect(monthly).toMatchObject({ label: '每月', kind: 'monthly', limit: 70, unit: 'credits', resetsAt: future, durationSeconds: 2_592_000 });
+    expect(monthly.used).toBeCloseTo(expectedUsed, 5);
+    expect(monthly.remaining).toBeCloseTo(39.0771940076, 6);
+    expect(monthly.percent).toBeCloseTo((expectedUsed / 70) * 100, 3);
+    expect(c.data?.balance).toMatchObject({ total: 39.077194, currency: 'USD', label: '剩余 Credits' });
+    expect(c.data?.plan).toMatchObject({ name: 'Goat', status: 'active', renewsAt: future });
+    // The older Command Code fixture has caps 30/150, which match no known plan:
+    // its two API windows remain visible, but no monthly denominator is invented.
+    expect(card('commandcode').data?.windows.map((w) => w.id)).toEqual(['5h', '7d']);
   });
 
   it('supports configurable generic JSON quota mappings for arbitrary private providers', () => {

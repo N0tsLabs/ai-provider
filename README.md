@@ -153,11 +153,13 @@ providers:
 | 类型 | 已内置适配器 |
 | --- | --- |
 | 按量余额 | DeepSeek `/user/balance`、Moonshot 余额、Z.ai / Zhipu 账户余额、OpenRouter key / credits、StepFun `/v1/accounts`（中国站 / 国际站）、Novita AI 余额、PPIO 余额、DeepInfra `/v1/me`、小米 MiMo 账户余额、ModelScope 魔粒 / Magicubes、Vercel AI Gateway Credits、AIHubMix Key 剩余额度（实验性） |
-| 套餐 / 订阅窗口 | OpenCode Go 用量接口、Command Code Credits / 5 小时 / 每周、Anthropic OAuth usage、ChatGPT / Codex OAuth usage、GitHub Copilot（实验性内部接口）、GLM Coding Plan、Kimi For Coding、MiniMax Coding Plan、Xiaomi Token Plan |
+| 套餐 / 订阅窗口 | OpenCode Go 用量接口、Command Code Credits / 5 小时 / 每周 / 每月、Anthropic OAuth usage、ChatGPT / Codex OAuth usage、GitHub Copilot（实验性内部接口）、GLM Coding Plan、Kimi For Coding、MiniMax Coding Plan、Xiaomi Token Plan |
 | 自定义 JSON 映射 | 服务商卡片 →「配置查询」→「自定义 JSON 接口」，界面填写并实时测试；底层写入 `overrides.quota` 的 `generic` 映射 |
 | 无法自动查询 | 普通 OpenAI API Key 不提供账户余额（组织成本需要 Admin Key 与组织权限）；普通 Anthropic API Key 不提供订阅窗口（仅 OAuth 可查）；Google Gemini、Groq、Mistral 等按云账单计费，没有统一余额 API。部分旧接口（如 SiliconFlow 国际站 `/v1/user/info`、302.AI `/dashboard/balance`）已经下线，因此未作为可用自动预设。面板会显示明确原因与本地统计 |
 
 部分订阅接口属于官方 CLI 使用的只读接口或实验性接口，可能随官方更新变化；查询失败会保留上次成功快照。
+
+Command Code 的额度接口只返回本月剩余 Credits，不直接返回月度总额。网关会根据订阅的 `planId` 匹配公开套餐的月度额度，并先用接口返回的 5 小时和每周上限校验套餐，再计算每月的已用额度、剩余额度与百分比；如果套餐未知或上限不匹配，则只展示接口明确返回的窗口，不会猜一个月度分母。
 
 ### 自定义查询配置
 
@@ -216,7 +218,7 @@ npm test            # 构建前端并运行 Vitest
 npm run test:e2e    # 构建产物端到端测试（本地 mock 上游）
 ```
 
-当前测试包含 12 个测试文件、85 个用例，全部离线运行。测试覆盖协议转换、流式传输、路由降级、配置热加载、额度适配、统计、UI 工具函数、跨搜索结果批量选择模型、自动模型家族识别与分组、首次启动自动生成文件、管理员密码哈希保存与验证、网关 API Key 在线修改与持久化、服务商专属接口忽略启用模型过滤、服务商禁用/启用的热加载路由隔离、最小请求连通性/延迟测试，以及模型别名组的解析、去重、优先级排序、失败降级与热加载；额度测试额外覆盖新增的 8 个厂商预设、自定义请求方式 / 请求体 / 认证头 / 查询参数 / 独立凭据 / 数值换算 / JSON 路径、未保存配置在线预览与原始响应、配置接口密钥脱敏与还原、保存后的即时刷新；浏览器验收覆盖首次设置密码、退出 / 重新登录、新菜单、模型测试入口、独立接入分区、自定义 Key、可视化别名组跨搜索多选、模型按系列分组及整组勾选、服务商余额/套餐面板与禁用启用、服务商自定义额度查询弹窗全流程、ECharts 渲染、主题重绘、日历阈值与响应式布局。
+当前测试包含 12 个测试文件、86 个用例，全部离线运行。测试覆盖协议转换、流式传输、路由降级、配置热加载、额度适配、统计、UI 工具函数、跨搜索结果批量选择模型、自动模型家族识别与分组、首次启动自动生成文件、管理员密码哈希保存与验证、网关 API Key 在线修改与持久化、服务商专属接口忽略启用模型过滤、服务商禁用/启用的热加载路由隔离、最小请求连通性/延迟测试，以及模型别名组的解析、去重、优先级排序、失败降级与热加载；额度测试额外覆盖新增的 8 个厂商预设、Command Code 套餐月度额度与剩余 Credits 反算每月窗口及套餐上限校验、自定义请求方式 / 请求体 / 认证头 / 查询参数 / 独立凭据 / 数值换算 / JSON 路径、未保存配置在线预览与原始响应、配置接口密钥脱敏与还原、保存后的即时刷新；浏览器验收覆盖首次设置密码、退出 / 重新登录、新菜单、模型测试入口、独立接入分区、自定义 Key、可视化别名组跨搜索多选、模型按系列分组及整组勾选、服务商余额/套餐面板与禁用启用、服务商自定义额度查询弹窗全流程、ECharts 渲染、主题重绘、日历阈值与响应式布局。
 
 ## 项目结构
 

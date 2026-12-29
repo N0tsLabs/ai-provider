@@ -759,7 +759,7 @@ function unwrapMaybe<T>(value: unknown): T | null {
   return value as T;
 }
 
-function parseCommandCodeCredits(body: unknown): { balance?: QuotaBalance; windows: QuotaWindow[]; planId?: string | null; extras: QuotaExtra[] } {
+function parseCommandCodeCredits(body: unknown): { balance?: QuotaBalance; windows: QuotaWindow[]; planId?: string | null; monthlyCredits: number | null; extras: QuotaExtra[] } {
   const root = unwrapMaybe<Record<string, unknown>>(body);
   if (!root) throw new Error('Command Code credits response is not an object');
   const outer = isObj(root.data) ? root.data : root;
@@ -797,7 +797,8 @@ function parseCommandCodeCredits(body: unknown): { balance?: QuotaBalance; windo
       pushWindow(key, value);
     }
   }
-  const monthly = num(creditBody.monthlyCredits) ?? 0;
+  const monthlyCredits = num(creditBody.monthlyCredits);
+  const monthly = monthlyCredits ?? 0;
   const purchased = num(creditBody.purchasedCredits) ?? 0;
   const free = num(creditBody.freeCredits) ?? 0;
   const extras: QuotaExtra[] = [];
@@ -812,18 +813,19 @@ function parseCommandCodeCredits(body: unknown): { balance?: QuotaBalance; windo
     ...(balance ? { balance } : {}),
     windows,
     planId: str(creditBody.planId) ?? str(outer.planId),
+    monthlyCredits,
     extras,
   };
 }
 
-function parseCommandCodeSubscription(body: unknown): { plan?: QuotaData['plan']; periodEnd: string | null } {
+function parseCommandCodeSubscription(body: unknown): { plan?: QuotaData['plan']; periodEnd: string | null; planId: string | null } {
   const root = unwrapMaybe<Record<string, unknown>>(body);
-  if (!root) return { periodEnd: null };
+  if (!root) return { periodEnd: null, planId: null };
   let payload = isObj(root.data) ? root.data : root;
   if (isObj(payload.data)) payload = payload.data;
   type Plan = NonNullable<QuotaData['plan']>;
   const planId = str(payload.planId) ?? str(payload.plan) ?? null;
-  if (!planId && !str(payload.status)) return { periodEnd: null };
+  if (!planId && !str(payload.status)) return { periodEnd: null, planId };
   const name = planId
     ? planId.replace(/^individual-/, '').replace(/^teams-/, 'Teams ').split(/[-_]/).filter(Boolean).map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(' ')
     : null;
@@ -832,7 +834,48 @@ function parseCommandCodeSubscription(body: unknown): { plan?: QuotaData['plan']
     ...(str(payload.status) ? { status: str(payload.status) } : {}),
     ...(iso(payload.currentPeriodEnd ?? payload.periodEnd) ? { renewsAt: iso(payload.currentPeriodEnd ?? payload.periodEnd) } : {}),
   };
-  return { plan, periodEnd: iso(payload.currentPeriodEnd ?? payload.periodEnd) };
+  return { plan, periodEnd: iso(payload.currentPeriodEnd ?? payload.periodEnd), planId };
+}
+
+// Command Code's credits endpoint reports monthlyCredits (what remains) but not
+// the monthly allowance. These published plan allowances are validated against
+// the live 5-hour and weekly caps, so a changed or unrecognised plan never
+// produces a fabricated monthly percentage.
+const COMMAND_CODE_PLAN_ALLOWANCES: Record<string, Array<{ monthly: number; fiveHour: number; weekly: number }>> = {
+  'individual-go': [{ monthly: 10, fiveHour: 3, weekly: 6 }],
+  'individual-goat': [{ monthly: 70, fiveHour: 14, weekly: 35 }, { monthly: 100, fiveHour: 20, weekly: 50 }],
+  'individual-pro': [{ monthly: 30, fiveHour: 6, weekly: 15 }, { monthly: 80, fiveHour: 16, weekly: 40 }, { monthly: 110, fiveHour: 22, weekly: 55 }],
+  'individual-pro-v1': [{ monthly: 80, fiveHour: 16, weekly: 40 }, { monthly: 110, fiveHour: 22, weekly: 55 }],
+  'individual-max': [{ monthly: 150, fiveHour: 45, weekly: 90 }],
+  'individual-ultra': [{ monthly: 300, fiveHour: 90, weekly: 180 }],
+};
+
+function commandCodeMonthlyWindow(planId: string | null, monthlyRemaining: number | null, windows: QuotaWindow[], resetsAt: string | null): QuotaWindow | null {
+  if (!planId || monthlyRemaining === null) return null;
+  const allowances = COMMAND_CODE_PLAN_ALLOWANCES[planId.toLowerCase()];
+  if (!allowances) return null;
+  const fiveHourCap = windows.find((w) => w.id === '5h')?.limit;
+  const weeklyCap = windows.find((w) => w.id === '7d')?.limit;
+  if (fiveHourCap === null || fiveHourCap === undefined || weeklyCap === null || weeklyCap === undefined) return null;
+  for (const allowance of allowances) {
+    if (Math.abs(fiveHourCap - allowance.fiveHour) > 0.01 || Math.abs(weeklyCap - allowance.weekly) > 0.01) continue;
+    if (monthlyRemaining > allowance.monthly + 0.01) continue;
+    const remaining = Math.max(0, monthlyRemaining);
+    const used = Math.max(0, Math.min(allowance.monthly, allowance.monthly - remaining));
+    return {
+      id: '30d',
+      label: '每月',
+      kind: 'monthly',
+      used: round(used, 6),
+      limit: allowance.monthly,
+      remaining: round(remaining, 6),
+      percent: round(clampPercent((used / allowance.monthly) * 100), 4),
+      unit: 'credits',
+      resetsAt,
+      durationSeconds: 2_592_000,
+    };
+  }
+  return null;
 }
 
 async function adapterCommandCode(runtime: ProviderRuntime, cfg: QuotaConfigLike, token: string | null, fetchImpl: typeof fetch, timeoutMs: number): Promise<QuotaData> {
@@ -862,8 +905,10 @@ async function adapterCommandCode(runtime: ProviderRuntime, cfg: QuotaConfigLike
   const parsed = parseCommandCodeCredits(creditsRes.value);
   const subscription = subscriptionRes.status === 'fulfilled'
     ? parseCommandCodeSubscription(subscriptionRes.value)
-    : { periodEnd: null };
+    : { periodEnd: null, planId: null };
   if (parsed.balance && subscription.periodEnd) parsed.balance.resetsAt = subscription.periodEnd;
+  const monthlyWindow = commandCodeMonthlyWindow(subscription.planId ?? parsed.planId ?? null, parsed.monthlyCredits, parsed.windows, subscription.periodEnd);
+  if (monthlyWindow) parsed.windows.push(monthlyWindow);
   if (!parsed.balance && parsed.windows.length === 0) throw new Error('Command Code credits response contained no balance or window limits');
   return {
     ...(subscription.plan ? { plan: subscription.plan } : parsed.planId ? { plan: { name: parsed.planId } } : {}),
