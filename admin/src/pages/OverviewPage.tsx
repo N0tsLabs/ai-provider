@@ -54,7 +54,7 @@ export function ConnectionCard({ overview, providers, access }: { overview: any;
   );
 }
 function HealthList({ providers }: { providers: any[] }) {
-  if (!providers.length) return <div className="empty-state"><div className="empty-icon">◇</div><strong>还没有服务商</strong><p>在「服务商与模型」里添加服务商并填入凭据后即可开始路由。</p></div>;
+  if (!providers.length) return <div className="empty-state"><div className="empty-icon">◇</div><strong>还没有服务商</strong><p>在「服务商」里添加服务商并填入凭据后即可开始路由。</p></div>;
   return <div className="health-list">{providers.map((p) => { const h = p.health; return <div className="health-row" key={p.id}><div className="health-icon">{p.id.slice(0, 2).toUpperCase()}</div><div style={{ minWidth: 0 }}><div className="health-name">{p.name}</div><div className="health-meta">{p.ready ? `${p.modelsEnabled} 个模型 · ${h.attempts} 次尝试` : (p.issues?.[0] || '未就绪')}</div></div><div className="health-rate"><span className={`health-dot ${h.status}`} />{h.attempts > 0 && h.successRate !== null ? `${Math.round(h.successRate * 100)}%` : '—'}</div></div>; })}</div>;
 }
 

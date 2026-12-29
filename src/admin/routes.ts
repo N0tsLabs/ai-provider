@@ -7,6 +7,7 @@ import type { QuotaService, QuotaCard } from '../quota/quota.js';
 import type { GatewayDatabase, StatsRow } from '../storage/database.js';
 import { probeUpstreamModels, type ProbeInput } from '../providers/probe.js';
 import { AdminAuth, AdminAuthError, ADMIN_PASSWORD_MIN_LENGTH, type AdminAuthState } from './auth.js';
+import { ClientKeyStore, ClientKeyError, CLIENT_KEY_MIN_LENGTH, CLIENT_KEY_MAX_LENGTH } from './clientKeys.js';
 
 export interface AdminDeps {
   configManager: ConfigManager;
@@ -15,6 +16,7 @@ export interface AdminDeps {
   quota: QuotaService;
   gateway: GatewayService;
   adminAuth: AdminAuth;
+  clientKeys: ClientKeyStore;
   getRouter: () => RouterState;
   startedAt: number;
   version: string;
@@ -56,7 +58,7 @@ function adminError(status: number, message: string, code: string, type = 'inval
 }
 
 export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void {
-  const { configManager, catalog, db, quota, gateway, adminAuth, getRouter, startedAt, version } = deps;
+  const { configManager, catalog, db, quota, gateway, adminAuth, clientKeys, getRouter, startedAt, version } = deps;
   const authState = (): AdminAuthState => adminAuth.status();
   const authorized = async (request: FastifyRequest): Promise<boolean> => {
     const rawHeader = request.headers['x-admin-key'];
@@ -305,6 +307,8 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
         authStyle: provider.authStyle,
         modelsEnabled: provider.models.length,
         enabledModels: provider.models.map((m) => m.upstreamId),
+        modelsAvailable: provider.allModels.length,
+        availableModels: provider.allModels.map((m) => m.upstreamId),
         health: {
           status,
           window: '24h',
@@ -480,9 +484,27 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
   // authenticated admin can call this; upstream provider credentials are never
   // included, and the admin key itself is never returned here.
   app.get('/admin/api/access-info', async () => ({
-    clientKeys: configManager.getConfig().settings.clientKeys,
+    clientKeys: clientKeys.effectiveKeys(configManager.getConfig().settings.clientKeys),
     note: 'These are gateway client keys, not upstream provider keys or the administrator password.',
   }));
+
+  app.put('/admin/api/client-key', async (request, reply) => {
+    const body = request.body as { key?: unknown } | undefined;
+    if (!body || typeof body.key !== 'string') {
+      reply.code(400).send(adminError(400, '请求体必须是 JSON，并且包含字符串字段 key。', 'invalid_client_key_update'));
+      return;
+    }
+    try {
+      const keys = await clientKeys.update(body.key, configManager.getConfig().settings.clientKeys);
+      return { ok: true, clientKeys: keys, minLength: CLIENT_KEY_MIN_LENGTH, maxLength: CLIENT_KEY_MAX_LENGTH };
+    } catch (error) {
+      if (error instanceof ClientKeyError) {
+        reply.code(error.statusCode).send(adminError(error.statusCode, error.message, error.code));
+        return;
+      }
+      throw error;
+    }
+  });
 
   app.put('/admin/api/config', { bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
     const body = request.body as { yaml?: unknown } | undefined;

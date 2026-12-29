@@ -1,0 +1,49 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api';
+import { CopyButton } from './CopyButton';
+import { useToast } from './Toast';
+import { maskGatewayKey } from '../utils';
+
+export function AccessEssentials({ clientKeys, onKeysChange, providers = [] }: { clientKeys: string[]; onKeysChange: (keys: string[]) => void; providers?: any[] }) {
+  const { toast } = useToast();
+  const origin = window.location.origin;
+  const primaryKey = clientKeys[0] || '';
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(primaryKey);
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { if (!editing) setDraft(primaryKey); }, [primaryKey, editing]);
+  async function save() {
+    if (busy) return;
+    setError(''); setBusy(true);
+    try {
+      const result = await api('/admin/api/client-key', { method: 'PUT', body: { key: draft } });
+      const keys = result.clientKeys || [draft.trim()];
+      onKeysChange(keys);
+      setEditing(false); setShow(false); setDraft(keys[0] || '');
+      toast('网关 API Key 已更新，旧密钥立即失效', 'ok', 3000);
+    } catch (e) {
+      setError((e as Error).message || '修改网关 Key 失败');
+    } finally { setBusy(false); }
+  }
+  return (
+    <section className="card access-essentials" id="accessEssentials">
+      <div className="card-header">
+        <div><div className="card-title">接入地址与 API Key</div><div className="card-sub">复制地址和密钥填进客户端即可使用。修改 Key 后旧 Key 立即失效，已连接的客户端需要更新。</div></div>
+      </div>
+      <div className="access-main-grid">
+        <div className="access-main-item openai"><div className="access-main-label"><span className="proto-badge">OpenAI</span> OpenAI 兼容地址</div><div className="access-copy-line"><code>{origin}/v1</code><CopyButton value={`${origin}/v1`} label="OpenAI 地址" /></div></div>
+        <div className="access-main-item claude"><div className="access-main-label"><span className="proto-badge claude">Claude</span> Claude / Anthropic 地址</div><div className="access-copy-line"><code>{origin}</code><CopyButton value={origin} label="Claude 地址" /></div></div>
+        <div className="access-main-item key"><div className="access-main-label"><span className="proto-badge violet">KEY</span> 网关 API Key</div>
+          {!editing ? <div className="access-copy-line"><code>{show ? primaryKey : maskGatewayKey(primaryKey)}</code><CopyButton value={primaryKey} label="网关 API Key" /><button type="button" className="btn btn-sm" onClick={() => setShow((v) => !v)}>{show ? '隐藏' : '显示'}</button><button type="button" className="btn btn-sm" onClick={() => { setDraft(primaryKey); setError(''); setEditing(true); }}>修改 Key</button></div>
+            : <div className="access-key-editor"><div className="access-key-input-row"><input className="input mono" aria-label="新网关 API Key" type={show ? 'text' : 'password'} value={draft} onChange={(e) => { setDraft(e.target.value); if (error) setError(''); }} placeholder="输入自定义 API Key（至少 8 位）" autoComplete="off" spellCheck={false} /><button type="button" className="btn btn-sm" onClick={() => setShow((v) => !v)}>{show ? '隐藏' : '显示'}</button></div><div className="access-key-actions"><span className="access-key-hint">建议使用至少 16 位、自己记得住的字母数字组合；不支持空格和中文。</span><button type="button" className="btn btn-sm" disabled={busy} onClick={() => { setEditing(false); setError(''); setDraft(primaryKey); }}>取消</button><button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void save()}>{busy ? '保存中…' : '保存新 Key'}</button></div>{error && <div className="form-error" role="alert">{error}</div>}</div>}
+        </div>
+      </div>
+      {providers.length > 0 && <details className="access-provider-details">
+        <summary>服务商专属接口 <span className="muted">（使用全部可用模型，不受启用模型勾选限制）</span></summary>
+        <div className="provider-link-grid">{providers.map((p) => <div className="provider-link-card" key={p.id}><div className="provider-link-head"><span className="provider-link-name">{p.name || p.id}</span><span className="provider-link-id">{p.id}</span>{p.ready ? <span className="badge success dot" style={{ marginLeft: 'auto' }}>就绪</span> : <span className="badge warn dot" style={{ marginLeft: 'auto' }}>未就绪</span>}</div><div className="provider-link-row"><small>OpenAI 兼容地址</small><div className="code-copy-row"><span className="code-pill">{origin}/p/{encodeURIComponent(p.id)}/v1</span><CopyButton value={`${origin}/p/${encodeURIComponent(p.id)}/v1`} label={`${p.name || p.id} 专属 OpenAI 地址`} /></div></div><div className="provider-link-row"><small>Claude / Anthropic 地址</small><div className="code-copy-row"><span className="code-pill">{origin}/p/{encodeURIComponent(p.id)}</span><CopyButton value={`${origin}/p/${encodeURIComponent(p.id)}`} label={`${p.name || p.id} 专属 Claude 地址`} /></div></div><div className="provider-link-row"><small>可用模型 {p.modelsAvailable ?? p.modelsEnabled ?? 0} 个 · 专属接口输出服务商全部模型</small></div></div>)}</div>
+      </details>}
+    </section>
+  );
+}

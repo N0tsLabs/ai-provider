@@ -10,6 +10,7 @@ import { GatewayService, type InferenceRouteOptions } from './gateway.js';
 import { buildRouter, type RouterState } from './providers/router.js';
 import { registerAdminRoutes } from './admin/routes.js';
 import { AdminAuth } from './admin/auth.js';
+import { ClientKeyStore } from './admin/clientKeys.js';
 import { errorEnvelope, errorTypeFor, redactSecrets, type ErrorProtocol } from './protocols/errors.js';
 import { TranslationError } from './protocols/ir.js';
 import type { ClientProtocol, ParsedConfig } from './types.js';
@@ -36,6 +37,7 @@ export interface GatewayRuntime {
   quota: QuotaService;
   gateway: GatewayService;
   adminAuth: AdminAuth;
+  clientKeys: ClientKeyStore;
   getRouter: () => RouterState;
   close: () => Promise<void>;
 }
@@ -102,6 +104,8 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Gatew
   const db = new GatewayDatabase(path.join(settings.dataDir, 'gateway.sqlite'));
   const adminAuth = new AdminAuth(settings.dataDir);
   await adminAuth.init();
+  const clientKeys = new ClientKeyStore(settings.dataDir);
+  await clientKeys.init();
   let router: RouterState = buildRouter(initialConfig, catalog.getSnapshot());
   const getRouter = (): RouterState => router;
   const quota = new QuotaService(getRouter, db, settings.quotaTtlMs, fetchImpl);
@@ -151,7 +155,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Gatew
   };
   const requireClient = (familyResolver: (request: FastifyRequest) => ErrorProtocol) => async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     const key = extractGatewayKey(request);
-    const keys = configManager.getConfig().settings.clientKeys;
+    const keys = clientKeys.effectiveKeys(configManager.getConfig().settings.clientKeys);
     if (key && keys.some((expected) => constantTimeMatch(key, expected))) return;
     sendAuthError(reply, familyResolver(request));
     return reply;
@@ -204,6 +208,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Gatew
     quota,
     gateway,
     adminAuth,
+    clientKeys,
     getRouter,
     startedAt: Date.now(),
     version: VERSION,
@@ -273,7 +278,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Gatew
       }
     }
   };
-  return { app, configManager, catalog, db, quota, gateway, adminAuth, getRouter, close };
+  return { app, configManager, catalog, db, quota, gateway, adminAuth, clientKeys, getRouter, close };
 }
 
 export { VERSION, clientFamily, protocolForPath };

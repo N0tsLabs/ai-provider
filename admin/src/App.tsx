@@ -4,6 +4,7 @@ import { Icon, NavIcon, type IconName } from './icons';
 import { ToastProvider, useToast } from './components/Toast';
 import { OverviewPage } from './pages/OverviewPage';
 import { AccessPage } from './pages/AccessPage';
+import { ModelsPage } from './pages/ModelsPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { LogsPage } from './pages/LogsPage';
 import { ConfigPage } from './pages/ConfigPage';
@@ -11,7 +12,7 @@ import { ChatPage } from './pages/ChatPage';
 import { ThemeProvider, useTheme } from './theme';
 import { fmtInt } from './utils';
 
-type Route = 'overview' | 'playground' | 'access' | 'analytics' | 'logs' | 'config';
+type Route = 'overview' | 'models' | 'playground' | 'access' | 'analytics' | 'logs' | 'config';
 interface AuthState {
   loading: boolean;
   initialized: boolean;
@@ -22,19 +23,20 @@ interface AuthState {
 }
 const META: Record<Route, { title: string; eyebrow: string }> = {
   overview: { title: '总览', eyebrow: '个人控制室 · 数据总览' },
+  models: { title: '模型列表', eyebrow: '个人控制室 · 模型列表' },
   playground: { title: '对话测试', eyebrow: '个人控制室 · 对话测试' },
   access: { title: '接入地址', eyebrow: '个人控制室 · 接入地址' },
   analytics: { title: '用量分析', eyebrow: '个人控制室 · 用量分析' },
   logs: { title: '请求日志', eyebrow: '个人控制室 · 请求账本' },
-  config: { title: '服务商与模型', eyebrow: '个人控制室 · 服务商与模型' },
+  config: { title: '服务商', eyebrow: '个人控制室 · 服务商' },
 };
 const NAV: Array<{ route: Route; label: string; icon: IconName }> = [
   { route: 'overview', label: '总览', icon: 'requests' },
-  { route: 'playground', label: '对话测试', icon: 'chat' },
-  { route: 'access', label: '接入地址', icon: 'link' },
+  { route: 'models', label: '模型列表', icon: 'model' },
+  { route: 'config', label: '服务商', icon: 'shield' },
   { route: 'analytics', label: '用量分析', icon: 'trend' },
   { route: 'logs', label: '请求日志', icon: 'github' },
-  { route: 'config', label: '服务商与模型', icon: 'shield' },
+  { route: 'access', label: '接入地址', icon: 'link' },
 ];
 function readRoute(): Route {
   const raw = location.hash.replace(/^#/, '');
@@ -187,6 +189,7 @@ function Shell() {
   const catSub = catalog ? `${catalog.source === 'models.dev-v2' ? 'models.dev v2' : catalog.source === 'models.dev-v1' ? 'models.dev v1' : '目录不可用'} · ${fmtInt(catalog.modelCount)} 模型` : '正在读取快照…';
   const pillTip = catalog ? `<div class="cal-tip"><strong>${catalog.source}</strong><span>${fmtInt(catalog.providerCount)} 个服务商 · ${fmtInt(catalog.modelCount)} 个模型</span><span>上次成功获取：${catalog.fetchedAt || '尚未成功'}</span>${catalog.lastError ? `<span style="color:#f5b6bf">${catalog.lastError}</span>` : ''}</div>` : '';
   const page = route === 'overview' ? <OverviewPage tick={tick} onOverview={setOverview} />
+    : route === 'models' ? <ModelsPage tick={tick} />
     : route === 'playground' ? <ChatPage />
     : route === 'access' ? <AccessPage tick={tick} onOverview={setOverview} />
     : route === 'analytics' ? <AnalyticsPage tick={tick} />

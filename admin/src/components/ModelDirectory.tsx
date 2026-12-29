@@ -40,6 +40,10 @@ export function ModelDirectory({ data }: { data: any }) {
     });
   }, [models, query, providerFilter]);
   const active = query.trim() !== '' || providerFilter !== '';
+  function testModel(id: string) {
+    localStorage.setItem('ai_gateway_playground_model', id);
+    location.hash = 'playground';
+  }
   return (
     <section className="card model-directory-card" id="modelDirectory">
       <div className="card-header">
@@ -56,7 +60,7 @@ export function ModelDirectory({ data }: { data: any }) {
       {data?.conflictCount > 0 && (
         <div className="model-conflict-note">
           <Icon name="shield" size={15} />
-          <span>发现 <strong>{fmtInt(data.conflictCount)}</strong> 个重名模型。直接使用裸模型名时，网关优先选择 ★ 标记的最高优先级服务商；其余服务商作为降级候选。可在「服务商与模型 → 编辑」里调整优先级。</span>
+          <span>发现 <strong>{fmtInt(data.conflictCount)}</strong> 个重名模型。直接使用裸模型名时，网关优先选择 ★ 标记的最高优先级服务商；其余服务商作为降级候选。可在「服务商 → 编辑」里调整优先级。</span>
         </div>
       )}
       <div className="model-dir-tools">
@@ -65,7 +69,7 @@ export function ModelDirectory({ data }: { data: any }) {
         <span className="model-dir-count">{active ? `匹配 ${fmtInt(filtered.length)} / ${fmtInt(models.length)} 个` : `共 ${fmtInt(models.length)} 个`}</span>
       </div>
       {filtered.length === 0 ? (
-        <div className="empty-state"><div className="empty-icon">◇</div><strong>{models.length === 0 ? '还没有可用的模型' : '没有匹配的模型'}</strong><p>{models.length === 0 ? '先在「服务商与模型」里添加服务商、填写凭据并勾选模型。' : '换一个关键词，或清除服务商筛选后重试。'}</p>{active && <button type="button" className="btn btn-sm" onClick={() => { setQuery(''); setProviderFilter(''); }}>清除筛选</button>}</div>
+        <div className="empty-state"><div className="empty-icon">◇</div><strong>{models.length === 0 ? '还没有可用的模型' : '没有匹配的模型'}</strong><p>{models.length === 0 ? '请先到「服务商」页面添加服务商、填写凭据并勾选要开放的模型。' : '换一个关键词，或清除服务商筛选后重试。'}</p>{models.length === 0 ? <button type="button" className="btn btn-primary btn-sm" onClick={() => { location.hash = 'config'; }}>去配置服务商 →</button> : active && <button type="button" className="btn btn-sm" onClick={() => { setQuery(''); setProviderFilter(''); }}>清除筛选</button>}</div>
       ) : (
         <div className="model-directory-scroll">
           <div className="model-directory-list">
@@ -75,6 +79,7 @@ export function ModelDirectory({ data }: { data: any }) {
                   <div className="model-dir-id-line">
                     <code className="model-dir-id">{m.id}</code>
                     <CopyButton value={m.id} label={`模型名称 ${m.id}`} className="model-id-copy" />
+                    <button type="button" className="btn btn-sm model-test-btn" onClick={() => testModel(m.id)} title={`在对话测试中使用 ${m.id}`}><Icon name="chat" size={12} />测试</button>
                     {m.isAlias && <span className="badge violet" title={`别名 → ${m.aliasTarget}`}>别名 → {m.aliasTarget}</span>}
                     {m.isProviderQualified && <span className="badge info">固定服务商</span>}
                     {m.conflict && <span className="badge warn dot">重名 · 按优先级</span>}

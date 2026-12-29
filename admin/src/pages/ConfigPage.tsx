@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { Icon } from '../icons';
 import { ProviderDialog } from '../components/ProviderDialog';
+import { AccessEssentials } from '../components/AccessEssentials';
 import { useToast } from '../components/Toast';
 import { clone, fmtInt, fmtShortTime, isPlainObject, providerPalette } from '../utils';
 
@@ -76,6 +77,7 @@ export function ConfigPage({ tick }: { tick: number }) {
   const [version, setVersion] = useState(0);
   const [catalog, setCatalog] = useState<any[]>([]);
   const [runtime, setRuntime] = useState<any[]>([]);
+  const [clientKeys, setClientKeys] = useState<string[]>([]);
   const [viewMode, setViewMode] = useState<'visual' | 'yaml'>('visual');
   const [dialog, setDialog] = useState<{ initial: any | null; nonce: number } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -85,8 +87,8 @@ export function ConfigPage({ tick }: { tick: number }) {
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const [d, c, p] = await Promise.all([api('/admin/api/config-document'), api('/admin/api/catalog'), api('/admin/api/providers')]);
-      setDoc(d.document); setVersion(d.version); setCatalog(c.providers || []); setRuntime(p.providers || []);
+      const [d, c, p, a] = await Promise.all([api('/admin/api/config-document'), api('/admin/api/catalog'), api('/admin/api/providers'), api('/admin/api/access-info')]);
+      setDoc(d.document); setVersion(d.version); setCatalog(c.providers || []); setRuntime(p.providers || []); setClientKeys(a.clientKeys || []);
       const aliases = isPlainObject(d.document.model_aliases) ? d.document.model_aliases : {};
       setAliasRows(Object.entries(aliases).map(([key, v]: any) => ({ key, value: typeof v === 'string' ? v : `${v?.provider || ''}/${v?.model || ''}` })));
       setLoading(false);
@@ -115,6 +117,7 @@ export function ConfigPage({ tick }: { tick: number }) {
   return (
     <>
       <div className="page-head"><div><div className="lead"><strong style={{ color: 'var(--text-soft)' }}>这里不需要你手写 YAML。</strong>在可视化表单里添加服务商、填上游凭据、搜索并勾选要开放的模型；保存后所有入口链接和模型列表立即更新。真正的上游 API 密钥只保存在本机配置文件并脱敏显示。</div></div>{configured.length > 0 && <div className="config-tabs"><button type="button" className="config-tab active"><Icon name="shield" size={14} /> 可视化配置</button><button type="button" className="config-tab" onClick={() => setViewMode('yaml')}>高级 YAML</button></div>}</div>
+      <AccessEssentials clientKeys={clientKeys} onKeysChange={setClientKeys} providers={runtime} />
       <div className="config-overview-banner"><div className="co-icon"><Icon name="shield" /></div><div><div className="co-title">你只需要配置「服务商 + 凭据 + 模型」，网关地址、协议转换、日志、额度和路由由系统负责</div><div className="co-desc">已配置 {fmtInt(configured.length)} 个服务商，其中 {fmtInt(readyCount)} 个就绪。{configured.length === 0 ? '点右侧按钮添加第一个；模型由选中的服务商自动带出，不需要逐条手写。' : '修改保存后立即热加载；正在进行的请求不受影响。'}</div></div><div className="co-actions"><button type="button" className="btn btn-primary" onClick={() => setDialog({ initial: null, nonce: ++nonce.current })}>+ 添加服务商</button></div></div>
       <section className="card">
         <div className="card-header"><div><div className="card-title"><Icon name="link" /> 已配置的服务商</div><div className="card-sub">凭据已经内置在网关里，调用方无需知道上游密钥。每个服务商编辑时都可以重新选择模型。</div></div><span className="badge info">配置版本 v{version}</span></div>

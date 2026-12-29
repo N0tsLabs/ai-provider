@@ -146,6 +146,7 @@ export function ChatPage() {
           <Combobox id="chatModelSelect" value={model} onChange={setModel} options={options} placeholder={loadingModels ? '正在读取可用模型…' : models.length ? '搜索或选择任意已启用模型…' : '还没有可用模型'} loading={loadingModels} />
         </div>
         <div className="chat-toolbar-meta">
+          <button type="button" className="btn btn-sm" onClick={() => { location.hash = 'models'; }}>← 模型列表</button>
           {modelsError ? <span className="badge danger dot">{modelsError}</span> : models.length === 0 && !loadingModels ? <span className="badge warn dot">尚未配置可用模型</span> : <span className="badge success dot">{loadingModels ? '读取模型…' : `${models.length} 个可用模型`}</span>}
           <span className="chat-hint">请求走真实网关入口并计入日志</span>
           <button type="button" className="btn btn-sm" disabled={messages.length === 0 && !input} onClick={clearChat}><Icon name="trash" size={14} />清空对话</button>
@@ -156,7 +157,7 @@ export function ChatPage() {
           {messages.length === 0 ? <div className="chat-welcome">
             <div className="chat-welcome-icon"><Icon name="chat" size={26} /></div>
             <h2>对话测试</h2>
-            <p>{models.length > 0 ? '在上方选择任意已启用的模型，发送消息验证真实回复、流式输出与用量。对话会保留上下文。' : '当前没有可用的模型。先到「服务商与模型」添加服务商并勾选模型，再回来测试。'}</p>
+            <p>{models.length > 0 ? '在上方选择任意已启用的模型，发送消息验证真实回复、流式输出与用量。对话会保留上下文。' : '当前没有可用的模型。先到「服务商」添加服务商并勾选模型，再回来测试。'}</p>
             {models.length > 0 && <div className="chat-suggestions">{SUGGESTIONS.map((s) => <button key={s} type="button" className="chat-suggestion" onClick={() => void send(s)}>{s}</button>)}</div>}
             {models.length === 0 && !loadingModels && <button type="button" className="btn btn-primary" onClick={() => { location.hash = 'config'; }}>去添加服务商 →</button>}
           </div> : messages.map((message, index) => message.role === 'user'

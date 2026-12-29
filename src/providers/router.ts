@@ -41,6 +41,8 @@ export interface ProviderRuntime {
   credentials: RuntimeCredentials;
   quotaConfig: QuotaConfig | undefined;
   models: RuntimeModel[];
+  /** All chat models the provider can serve; dedicated /p/<id> endpoints ignore enabled_models filtering. */
+  allModels: RuntimeModel[];
   ready: boolean;
   issues: string[];
   credentialConfigured: boolean;
@@ -219,18 +221,21 @@ function buildProviderRuntime(config: ProviderConfig, catalogProvider: CatalogPr
     }
   }
   const excluded = new Set(config.exclude_models ?? []);
-  const models: RuntimeModel[] = [];
-  for (const id of enabled) {
-    if (excluded.has(id)) continue;
-    const model = rawModels.get(id);
-    if (!model) continue;
+  const allModels: RuntimeModel[] = [];
+  for (const [id, model] of rawModels) {
     if (!isChatType(model.type)) {
       issues.push(`Skipped non-chat model "${id}" (type: ${model.type}) because this gateway exposes chat/messages/responses endpoints`);
       continue;
     }
-    models.push({ providerId: config.id, upstreamId: id, catalog: model, pricing: model.pricing });
+    allModels.push({ providerId: config.id, upstreamId: id, catalog: model, pricing: model.pricing });
   }
-  if (models.length === 0) issues.push('No enabled chat models');
+  const models: RuntimeModel[] = [];
+  for (const id of enabled) {
+    if (excluded.has(id)) continue;
+    const model = allModels.find((candidate) => candidate.upstreamId === id);
+    if (model) models.push(model);
+  }
+  if (allModels.length === 0) issues.push('No chat models available');
 
   const maxTokensField = typeof overrides.max_tokens_field === 'string' && overrides.max_tokens_field.trim()
     ? overrides.max_tokens_field.trim()
@@ -266,6 +271,7 @@ function buildProviderRuntime(config: ProviderConfig, catalogProvider: CatalogPr
     credentials,
     quotaConfig,
     models,
+    allModels,
     ready: blockingIssues.length === 0 && credentialConfigured,
     issues,
     credentialConfigured,
@@ -291,6 +297,7 @@ export class RouterState {
   readonly models: GatewayModelInfo[];
   private readonly bare = new Map<string, Candidate[]>();
   private readonly pinned = new Map<string, Candidate>();
+  private readonly dedicatedPinned = new Map<string, Candidate>();
   private readonly modelMap = new Map<string, GatewayModelInfo>();
   readonly catalog: CatalogSnapshot;
   readonly config: ParsedConfig;
@@ -310,6 +317,9 @@ export class RouterState {
         list.push(candidate);
         this.bare.set(model.upstreamId, list);
         this.pinned.set(`${pc.id}/${model.upstreamId}`, candidate);
+      }
+      for (const model of runtime.allModels) {
+        this.dedicatedPinned.set(`${pc.id}/${model.upstreamId}`, { provider: runtime, model });
       }
     }
     for (const list of this.bare.values()) list.sort(sortByPriority);
@@ -400,6 +410,11 @@ export class RouterState {
       if (requested.startsWith(`${pinnedProvider}/`)) modelId = requested.slice(pinnedProvider.length + 1);
       const aliasTarget = this.aliases[requested];
       if (aliasTarget) {
+        const rawTarget = aliasTarget.startsWith(`${pinnedProvider}/`) ? aliasTarget.slice(pinnedProvider.length + 1) : aliasTarget;
+        const dedicated = this.dedicatedPinned.get(`${pinnedProvider}/${rawTarget}`);
+        if (dedicated) {
+          return { requestedModel: requested, exposedId: requested, candidates: [dedicated], isAlias: true, aliasUsed: requested, pinned: true };
+        }
         const resolved = this.resolveRaw(aliasTarget, true, new Set([requested]));
         const own = resolved?.filter((candidate) => candidate.provider.id === pinnedProvider);
         if (!own || own.length === 0) return null;
@@ -412,7 +427,7 @@ export class RouterState {
           pinned: true,
         };
       }
-      const direct = this.pinned.get(`${pinnedProvider}/${modelId}`);
+      const direct = this.dedicatedPinned.get(`${pinnedProvider}/${modelId}`);
       if (!direct) return null;
       return {
         requestedModel: requested,
@@ -443,7 +458,7 @@ export class RouterState {
     if (pinnedProvider) {
       const provider = this.providers.get(pinnedProvider);
       infos = provider?.ready
-        ? provider.models.map((model) => ({
+        ? provider.allModels.map((model) => ({
             id: model.upstreamId,
             displayName: model.catalog.name,
             ownedBy: provider.id,
