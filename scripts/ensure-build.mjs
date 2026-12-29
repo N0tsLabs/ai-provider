@@ -15,8 +15,43 @@ function missingOutputs() {
   return required.filter((file) => !fs.existsSync(path.join(root, file)));
 }
 
-if (missingOutputs().length > 0) {
-  console.log('[启动] 未找到构建产物，正在自动构建后端与管理面板…');
+const sourceInputs = [
+  'src',
+  'admin/src',
+  'admin/public',
+  'admin/index.html',
+  'admin/vite.config.ts',
+  'admin/tsconfig.json',
+  'package.json',
+  'package-lock.json',
+  'tsconfig.json',
+];
+
+function newestMtime(target) {
+  const full = path.join(root, target);
+  if (!fs.existsSync(full)) return 0;
+  const stat = fs.statSync(full);
+  if (!stat.isDirectory()) return stat.mtimeMs;
+  let newest = 0;
+  for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
+    const child = path.join(target, entry.name);
+    newest = Math.max(newest, entry.isDirectory() ? newestMtime(child) : fs.statSync(path.join(root, child)).mtimeMs);
+  }
+  return newest;
+}
+
+const missing = missingOutputs();
+const outputs = required
+  .filter((file) => !missing.includes(file))
+  .map((file) => fs.statSync(path.join(root, file)).mtimeMs);
+const oldestOutput = outputs.length > 0 ? Math.min(...outputs) : 0;
+const newestSource = Math.max(...sourceInputs.map(newestMtime));
+const stale = missing.length === 0 && newestSource > oldestOutput;
+
+if (missing.length > 0 || stale) {
+  console.log(missing.length > 0
+    ? '[启动] 未找到构建产物，正在自动构建后端与管理面板…'
+    : '[启动] 检测到源码或构建配置比产物更新，正在自动重新构建后端与管理面板…');
   const command = process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : 'npm';
   const args = process.platform === 'win32' ? ['/d', '/s', '/c', 'npm run build'] : ['run', 'build'];
   const result = spawnSync(command, args, {
