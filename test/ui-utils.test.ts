@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fmtDuration, fmtNumberCompact, fmtTokens, groupModelsByFamily, modelFamily, requestCalendarLevel, updateVisibleSelection } from '../admin/src/utils.js';
+import { fmtDuration, fmtNumberCompact, fmtTokens, groupModelsByFamily, modelFamily, modelTopPriority, requestCalendarLevel, sortModelsByProviderPriority, sortSourcesByPriority, updateVisibleSelection } from '../admin/src/utils.js';
 
 describe('request calendar fixed thresholds', () => {
   it('keeps light usage light and opens each higher green tier at the exact lower bound', () => {
@@ -107,5 +107,38 @@ describe('automatic model family detection', () => {
     expect(groups.reduce((sum, g) => sum + g.models.length, 0)).toBe(models.length);
     expect(modelFamily('deepseek/deepseek-chat')).toEqual({ key: 'deepseek', label: 'DeepSeek' });
     expect(modelFamily('unknown-model-2')).toEqual({ key: 'unknown', label: 'Unknown' });
+  });
+});
+
+describe('model list priority ordering', () => {
+  const source = (providerId: string, priority: number) => ({ providerId, priority });
+  const models = [
+    { id: 'claude-haiku-4-5', sources: [source('low', 40)] },
+    { id: 'claude-sonnet-4-6', sources: [source('low', 40), source('mid', 80)] },
+    { id: 'claude-opus-4-6', sources: [source('high', 120)] },
+    { id: 'claude-sonnet-4-5', sources: [source('very-low', 10)] },
+    { id: 'claude-fable-5-2', sources: [source('mid-a', 80)] },
+    { id: 'orphan-model' },
+  ];
+  it('sorts sources by priority descending without mutating the input and returns the highest priority per model', () => {
+    const raw = [source('low', 10), source('high', 120), source('mid', 50)];
+    expect(sortSourcesByPriority(raw).map((s) => s.providerId)).toEqual(['high', 'mid', 'low']);
+    expect(raw.map((s) => s.providerId)).toEqual(['low', 'high', 'mid']);
+    expect(modelTopPriority({ sources: raw })).toBe(120);
+    expect(modelTopPriority({ sources: [] })).toBeNull();
+    expect(modelTopPriority({})).toBeNull();
+  });
+
+  it('orders models inside each family by the highest provider priority, then id, with unknown priority last', () => {
+    const sorted = sortModelsByProviderPriority(models);
+    expect(sorted.map((m) => m.id)).toEqual([
+      'claude-opus-4-6', 'claude-fable-5-2', 'claude-sonnet-4-6', 'claude-haiku-4-5', 'claude-sonnet-4-5', 'orphan-model',
+    ]);
+    const grouped = groupModelsByFamily(sorted, (m) => m.id);
+    expect(grouped.map((g) => g.label)).toEqual(['Claude', 'Orphan']);
+    expect(grouped[0]!.models.map((m) => m.id)).toEqual(['claude-opus-4-6', 'claude-fable-5-2', 'claude-sonnet-4-6', 'claude-haiku-4-5', 'claude-sonnet-4-5']);
+    expect(sorted).toHaveLength(models.length);
+    // The helper returns a new array and leaves the original API order intact.
+    expect(models[0]!.id).toBe('claude-haiku-4-5');
   });
 });

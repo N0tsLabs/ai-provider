@@ -144,6 +144,66 @@ describe('YAML configuration, environment interpolation and secret redaction', (
     expect(providers.native).toMatchObject({ defaultProtocol: undefined, defaultBaseUrls: {} });
   });
 
+  it('uses the provider api field as the default endpoint for Anthropic-compatible providers such as MiniMax', () => {
+    const raw = {
+      'minimax-cn-coding-plan': {
+        id: 'minimax-cn-coding-plan', name: 'MiniMax Token Plan (minimax.cn)', npm: '@ai-sdk/anthropic',
+        api: 'https://api.minimax.cn/anthropic/v1', env: ['MINIMAX_API_KEY'],
+        models: { 'MiniMax-M2': { id: 'MiniMax-M2', name: 'MiniMax M2', tool_call: true } },
+      },
+      'minimax-cn': {
+        id: 'minimax-cn', name: 'MiniMax (minimax.cn)', npm: '@ai-sdk/anthropic',
+        api: 'https://api.minimax.cn/anthropic/v1', env: ['MINIMAX_API_KEY'],
+        models: { 'MiniMax-M2': { id: 'MiniMax-M2', name: 'MiniMax M2', tool_call: true } },
+      },
+      'minimax-coding-plan': {
+        id: 'minimax-coding-plan', name: 'MiniMax Token Plan (minimax.io)', npm: '@ai-sdk/anthropic',
+        api: 'https://api.minimax.io/anthropic/v1', env: ['MINIMAX_API_KEY'],
+        models: { 'MiniMax-M2': { id: 'MiniMax-M2', name: 'MiniMax M2', tool_call: true } },
+      },
+    };
+    const v1 = normalizeModelsDev(raw, 'v1');
+    for (const id of ['minimax-cn-coding-plan', 'minimax-cn']) {
+      expect(v1[id]).toMatchObject({ defaultProtocol: 'anthropic', apiHint: 'https://api.minimax.cn/anthropic/v1', defaultBaseUrls: { anthropic: 'https://api.minimax.cn/anthropic/v1' } });
+    }
+    expect(v1['minimax-coding-plan']).toMatchObject({ defaultProtocol: 'anthropic', defaultBaseUrls: { anthropic: 'https://api.minimax.io/anthropic/v1' } });
+    // OpenAI-compatible providers keep their existing default API hint behavior.
+    const openaiHint = normalizeModelsDev({ groq: { id: 'groq', name: 'Groq', npm: '@ai-sdk/openai-compatible', api: 'https://api.groq.com/openai/v1', models: {} } }, 'v1');
+    expect(openaiHint.groq).toMatchObject({ defaultProtocol: 'openai', defaultBaseUrls: { openai: 'https://api.groq.com/openai/v1' } });
+    // v2's model-level API aggregation must not lose the provider-level default.
+    const v2 = normalizeModelsDev({
+      'minimax-cn': {
+        id: 'minimax-cn', name: 'MiniMax (minimax.cn)', npm: '@ai-sdk/anthropic', api: 'https://api.minimax.cn/anthropic/v1',
+        models: { 'MiniMax-M2': { id: 'MiniMax-M2', name: 'MiniMax M2', api: { messages: { base_url: 'https://api.minimax.cn/anthropic/v1' } } } },
+      },
+    }, 'v2');
+    expect(v2['minimax-cn']).toMatchObject({ defaultProtocol: 'anthropic', defaultBaseUrls: { anthropic: 'https://api.minimax.cn/anthropic/v1' } });
+  });
+
+  it('repairs an older cached catalog entry whose Anthropic default endpoint was missing', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'catalog-cache-minimax-'));
+    try {
+      const cache = {
+        source: 'models.dev-v1', endpoint: 'fixture', fetchedAt: Date.now(), includeProviders: [], stale: false, lastError: null,
+        providers: {
+          'minimax-cn-coding-plan': {
+            id: 'minimax-cn-coding-plan', name: 'MiniMax Token Plan (minimax.cn)', env: ['MINIMAX_API_KEY'], npm: '@ai-sdk/anthropic',
+            apiHint: 'https://api.minimax.cn/anthropic/v1', defaultProtocol: 'anthropic', defaultBaseUrls: {}, sourceVersion: 'v1', models: {},
+          },
+        },
+      };
+      await fs.writeFile(path.join(dir, 'models-dev-cache.json'), JSON.stringify(cache), 'utf8');
+      const { CatalogManager } = await import('../src/catalog/modelsdev.js');
+      const manager = new CatalogManager(dir, { useV2: false, includeProviders: [], ttlMs: 86_400_000, ttlHours: 24, url: 'fixture' });
+      expect(await manager.loadCache()).toBe(true);
+      expect(manager.getSnapshot().providers['minimax-cn-coding-plan']).toMatchObject({
+        defaultProtocol: 'anthropic', defaultBaseUrls: { anthropic: 'https://api.minimax.cn/anthropic/v1' },
+      });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('redacts literal secrets while preserving env references and can restore sentinels for editor saves', () => {
     const text = YAML.stringify({
       gateway: { client_keys: ['literal-client', '${ENV_CLIENT}'], admin_key: 'literal-admin', data_dir: './data' },

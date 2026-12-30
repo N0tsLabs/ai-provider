@@ -738,7 +738,7 @@ describe('admin API, SQLite logs/stats, provider health and hot-reloaded config'
     expect(js.status).toBe(200);
     const jsText = await js.text();
     expect(jsText).toContain('年度用量日历');
-    expect(jsText).toContain('请求结果构成');
+    expect(jsText).toContain('服务商余额');
     expect(jsText).toContain('响应延迟分布');
     expect(jsText).toContain('本地自然日');
     expect(jsText).toContain('周一起算');

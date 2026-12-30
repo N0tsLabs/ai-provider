@@ -1,26 +1,76 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { Icon, type IconName } from '../icons';
+import { Icon } from '../icons';
 import { CalendarHeatmap, CategoricalDonut, HorizontalRankChart, TrendChart, VerticalBarChart, type CalendarMetric, type TrendMetric } from '../components/Charts';
 import { useChartPalette } from '../components/EChart';
 import { CopyButton } from '../components/CopyButton';
-import { fmtCost, fmtDuration, fmtInt, fmtTokens, maskGatewayKey, tzOffsetMinutes } from '../utils';
+import { useToast } from '../components/Toast';
+import { fmtCost, fmtDuration, fmtInt, fmtMoney, fmtTokens, maskGatewayKey, providerPalette, tzOffsetMinutes } from '../utils';
 
-function Kpi({ label, value, unit, icon, foot, tone }: { label: string; value: any; unit?: string; icon: IconName; foot: any; tone: string }) {
-  return <div className={`kpi tone-${tone}`}><div className="kpi-top"><span className="kpi-label">{label}</span><span className="kpi-icon"><Icon name={icon} /></span></div><div className="kpi-value">{value}{unit && <span className="unit">{unit}</span>}</div><div className="kpi-foot">{foot}</div></div>;
+function UsageMetric({ label, value, unit, foot, title }: { label: string; value: any; unit?: string; foot: any; title?: string }) {
+  return <div className="ov-metric" title={title}>
+    <span className="ov-metric-label">{label}</span>
+    <div className="ov-metric-value">{value}{unit && <small>{unit}</small>}</div>
+    <span className="ov-metric-foot">{foot}</span>
+  </div>;
 }
-function Kpis({ summary, scopeLabel }: { summary: any; scopeLabel: string }) {
-  const total = summary.requests || 0;
-  const rate = total > 0 ? (summary.successRequests / total) * 100 : 0;
-  const unpriced = (summary.unpricedPrices ?? summary.unpricedRequests ?? 0) + (summary.usageUnknownRequests || 0);
-  return (
-    <div className="kpi-grid">
-      <Kpi label={`请求总次数 · ${scopeLabel}`} value={fmtInt(total)} icon="requests" tone="mint" foot={<><span className={rate >= 95 ? 'up' : 'down'}>{rate.toFixed(1)}% 成功</span><span>·</span><span>{fmtInt(summary.failedRequests)} 次错误{summary.disconnectedRequests ? ` · ${fmtInt(summary.disconnectedRequests)} 次断开` : ''}</span></>} />
-      <Kpi label={`令牌用量 · ${scopeLabel}`} value={fmtTokens(summary.totalTokens)} unit={summary.totalTokens >= 10000 ? `共 ${fmtInt(summary.totalTokens)} 个` : '个'} icon="tokens" tone="cyan" foot={<><span>输入 {fmtTokens(summary.inputTokens)}</span><span>→</span><span>输出 {fmtTokens(summary.outputTokens)}</span></>} />
-      <Kpi label={`估算成本 · ${scopeLabel}`} value={fmtCost(summary.costUsd)} icon="cost" tone="amber" foot={<><span>{fmtInt(summary.pricedRequests)} 次已估算</span>{unpriced > 0 ? <><span>·</span><span className="amber">{fmtInt(unpriced)} 次未计价或无用量</span></> : <><span>·</span><span>按 models.dev 定价估算</span></>}</>} />
-      <Kpi label={`平均响应延迟 · ${scopeLabel}`} value={summary.avgLatencyMs !== null ? fmtDuration(summary.avgLatencyMs) : '—'} icon="latency" tone="violet" foot={<><span>流式首字平均</span><span className="violet">{summary.avgTtftMs !== null ? fmtDuration(summary.avgTtftMs) : '—'}</span><span>· 仅成功流式请求</span></>} />
-    </div>
-  );
+
+function BalanceList({ cards, providers }: { cards: any[]; providers: any[] }) {
+  if (!cards.length) return <div className="ov-balance-empty">还没有配置服务商，去「服务商」页面添加。</div>;
+  const health = new Map<string, any>(providers.map((p: any) => [p.id, p.health]));
+  return <div className="ov-balance-list">{cards.map((card: any) => {
+    const id = String(card.providerId || '');
+    const provider = providers.find((p: any) => p.id === id);
+    const name = card.providerName || provider?.name || id;
+    const [a, b, text] = providerPalette(id);
+    const iconStyle = { '--pc-a': a, '--pc-b': b, '--pc-a-soft': `${a}33`, '--pc-b-soft': `${b}22`, '--pc-text': text } as any;
+    const data = card.data || {};
+    const plan = data.plan && typeof data.plan === 'object' ? data.plan : null;
+    const planName = typeof data.plan === 'string' ? data.plan : plan?.name;
+    const windows: any[] = Array.isArray(data.windows) ? data.windows : [];
+    const h = health.get(id);
+    const healthTitle = h ? `最近 24 小时健康状态：${h.status}${h.attempts > 0 && h.successRate !== null ? ` · ${Math.round(h.successRate * 100)}% 成功（${h.attempts} 次）` : ''}` : '';
+    const rowDetails = [
+      card.source ? `来源：${card.source}` : '',
+      plan?.renewsAt ? `续期：${new Date(plan.renewsAt).toLocaleDateString('zh-CN')}` : '',
+      card.fetchedAt ? `更新于 ${new Date(card.fetchedAt).toLocaleString('zh-CN', { hour12: false })}` : '',
+      card.error || '',
+    ].filter(Boolean).join('\n');
+    const statusNote = card.status === 'unsupported' ? '暂无余额查询'
+      : card.status === 'unconfigured' ? '未配置凭据'
+        : card.status === 'error' ? '查询失败'
+          : card.status === 'partial' ? '部分窗口' : '';
+    const noteClass = card.status === 'error' ? ' bad' : card.status === 'unsupported' || card.status === 'partial' ? ' warn' : '';
+    return <div className={`ov-balance-row${card.status === 'error' ? ' bad' : ''}`} key={id} title={rowDetails || undefined}>
+      <div className="ov-balance-avatar">
+        <div className="config-provider-icon" style={iconStyle}>{id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'AI'}</div>
+        {h && <span className={`health-dot ${h.status} ov-balance-health`} title={healthTitle} />}
+      </div>
+      <div className="ov-balance-body">
+        <div className="ov-balance-name-line">
+          <strong title={name}>{name}</strong>
+          {planName && <span className="ov-balance-plan">{planName}</span>}
+        </div>
+        {windows.length > 0 && <div className="ov-balance-windows">
+          {windows.slice(0, 3).map((w: any) => {
+            const pct = w.percent === null || w.percent === undefined ? null : Math.max(0, Math.min(100, Number(w.percent)));
+            const detail = [
+              `${w.label}: ${w.unlimited ? '不限量' : pct === null ? '—' : `已用 ${Number(pct.toFixed(1))}%`}`,
+              w.remaining !== null && w.remaining !== undefined && !w.unlimited ? `剩余 ${Number(Number(w.remaining).toFixed(1))}${w.unit === 'percent' ? '%' : ` ${w.unit}`}` : '',
+              w.resetsAt ? `${new Date(w.resetsAt).toLocaleString('zh-CN', { hour12: false })} 重置` : '',
+            ].filter(Boolean).join(' · ');
+            return <span key={w.id} className={`ov-win${pct !== null && pct >= 90 ? ' danger' : pct !== null && pct >= 75 ? ' warn' : ''}`} title={detail}>
+              <i>{w.label}</i><b>{w.unlimited ? '∞' : pct === null ? '—' : `${Number(pct.toFixed(1))}%`}</b>
+            </span>;
+          })}
+          {windows.length > 3 && <span className="ov-win-more" title={windows.slice(3).map((w: any) => w.label).join('、')}>+{windows.length - 3}</span>}
+        </div>}
+      </div>
+      {data.balance
+        ? <div className="ov-balance-amount"><strong>{fmtMoney(data.balance.total, data.balance.currency || 'USD')}</strong><span>{data.balance.label || '余额'}</span></div>
+        : statusNote ? <span className={`ov-balance-note${noteClass}`} title={card.error || undefined}>{statusNote}</span> : null}
+    </div>;
+  })}</div>;
 }
 export function ConnectionCard({ overview, providers, access }: { overview: any; providers: any[]; access: any }) {
   const origin = window.location.origin;
@@ -51,22 +101,12 @@ export function ConnectionCard({ overview, providers, access }: { overview: any;
     </section>
   );
 }
-function HealthList({ providers }: { providers: any[] }) {
-  if (!providers.length) return <div className="empty-state"><div className="empty-icon">◇</div><strong>还没有服务商</strong><p>在「服务商」里添加服务商并填入凭据后即可开始路由。</p></div>;
-  return <div className="health-list">{providers.map((p) => { const h = p.health; return <div className="health-row" key={p.id}><div className="health-icon">{p.id.slice(0, 2).toUpperCase()}</div><div style={{ minWidth: 0 }}><div className="health-name">{p.name}</div><div className="health-meta">{p.ready ? `${p.modelsEnabled} 个模型 · ${h.attempts} 次尝试` : (p.issues?.[0] || '未就绪')}</div></div><div className="health-rate"><span className={`health-dot ${h.status}`} />{h.attempts > 0 && h.successRate !== null ? `${Math.round(h.successRate * 100)}%` : '—'}</div></div>; })}</div>;
-}
-
 type Scope = 'today' | 'week' | 'month';
 const SCOPES: Array<{ id: Scope; label: string; hint: string }> = [
   { id: 'today', label: '今日', hint: '本地自然日 · 从 00:00 至今' },
   { id: 'week', label: '本周', hint: '周一起算 · 至当前时刻' },
   { id: 'month', label: '本月', hint: '本月 1 日起 · 至当前时刻' },
 ];
-const PROTOCOL_NAMES: Record<string, string> = {
-  'openai-chat': 'OpenAI 对话',
-  anthropic: 'Anthropic 消息',
-  'openai-responses': 'OpenAI 响应',
-};
 const LATENCY_NAMES: Record<string, string> = {
   lt500: '不足 0.5 秒',
   ms500_1000: '0.5–1 秒',
@@ -76,13 +116,15 @@ const LATENCY_NAMES: Record<string, string> = {
 };
 
 export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (o: any) => void }) {
+  const { toast } = useToast();
   const colors = useChartPalette();
-  const [data, setData] = useState<any>({ periods: null, calendar: null, providers: [] });
+  const [data, setData] = useState<any>({ periods: null, calendar: null, providers: [], quota: null });
   const [scope, setScope] = useState<Scope>('month');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [calMetric, setCalMetric] = useState<CalendarMetric>('requests');
   const [trendMetric, setTrendMetric] = useState<TrendMetric>('requests');
+  const [quotaBusy, setQuotaBusy] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     const now = Date.now();
@@ -107,20 +149,38 @@ export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (
       statsFor(startMonth, 'day'),
       api(`/admin/api/calendar?${cp}`, { signal: controller.signal }),
       api('/admin/api/providers', { signal: controller.signal }),
-    ]).then(([overview, today, week, month, calendar, providersData]) => {
+      api('/admin/api/quota', { signal: controller.signal }),
+    ]).then(([overview, today, week, month, calendar, providersData, quota]) => {
       onOverview(overview);
-      setData({ periods: { today, week, month }, calendar, providers: providersData.providers });
+      setData({ periods: { today, week, month }, calendar, providers: providersData.providers, quota });
       setLoading(false);
     }).catch((e) => { if ((e as Error).name !== 'AbortError' && (e as any).status !== 401) { setError((e as Error).message); setLoading(false); } });
     return () => controller.abort();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick]);
-  if (loading) return <><div className="period-grid">{[0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 152, borderRadius: 16 }} />)}</div><div className="kpi-grid">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton kpi" />)}</div><div className="card cal-card"><div className="card-header"><div><div className="card-title">年度用量日历</div></div></div><div className="skeleton skeleton-line" style={{ height: 120 }} /></div></>;
+  if (loading) return <>
+    <div className="ov-top"><div className="skeleton" style={{ height: 330, borderRadius: 'var(--radius)' }} /><div className="skeleton" style={{ height: 330, borderRadius: 'var(--radius)' }} /></div>
+    <div className="ov-insight-grid section-gap">{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="skeleton" style={{ height: 230, borderRadius: 'var(--radius)' }} />)}</div>
+  </>;
   if (error) return <div className="card load-error"><strong>总览数据加载失败</strong><span>{error}</span><button className="btn" onClick={() => location.reload()}>重新加载</button></div>;
-  const { periods, calendar, providers } = data;
+  const { periods, calendar, providers, quota } = data;
   const period = periods[scope];
   const summary = period.summary;
   const scopeLabel = SCOPES.find((s) => s.id === scope)?.label || '';
+  const scopeHint = SCOPES.find((s) => s.id === scope)?.hint || '';
+  async function refreshQuota() {
+    if (quotaBusy) return;
+    setQuotaBusy(true);
+    try {
+      const fresh = await api('/admin/api/quota?refresh=1');
+      setData((current: any) => ({ ...current, quota: fresh }));
+      toast('服务商余额已刷新', 'ok', 2000);
+    } catch (e) {
+      toast(`刷新余额失败：${(e as Error).message}`, 'err', 3500);
+    } finally {
+      setQuotaBusy(false);
+    }
+  }
 
   const input = summary.inputTokens || 0;
   const cacheRead = summary.cacheReadTokens || 0;
@@ -134,16 +194,6 @@ export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (
     { name: '输出', value: output, color: colors.purple },
   ];
   const tokenTotal = tokenItems.reduce((sum, item) => sum + item.value, 0);
-  const outcomeItems = [
-    { name: '成功', value: summary.successRequests || 0, color: colors.green },
-    { name: '失败', value: summary.failedRequests || 0, color: colors.red },
-    { name: '客户端断开', value: summary.disconnectedRequests || 0, color: colors.yellow },
-  ];
-  const protocolItems = (period.byProtocol || []).map((item: any, index: number) => ({
-    name: PROTOCOL_NAMES[item.protocol] || item.protocol || '其他协议',
-    value: item.requests || 0,
-    color: colors.series[index % colors.series.length],
-  }));
   const costItems = [
     { name: '未缓存输入', value: summary.inputCostUsd || 0, color: colors.cyan },
     { name: '输出', value: summary.outputCostUsd || 0, color: colors.purple },
@@ -152,7 +202,7 @@ export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (
   ];
   const modelItems = [...(period.byModel || [])]
     .sort((a: any, b: any) => b.requests - a.requests || b.totalTokens - a.totalTokens)
-    .slice(0, 8)
+    .slice(0, 6)
     .map((item: any) => ({
       name: item.model,
       value: item.requests,
@@ -160,7 +210,7 @@ export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (
     }));
   const providerItems = [...(period.byProvider || [])]
     .sort((a: any, b: any) => b.requests - a.requests)
-    .slice(0, 8)
+    .slice(0, 6)
     .map((item: any) => ({
       name: item.providerName || '未路由',
       value: item.requests,
@@ -168,7 +218,7 @@ export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (
     }));
   const clientItems = [...(period.byClient || [])]
     .sort((a: any, b: any) => b.requests - a.requests)
-    .slice(0, 8)
+    .slice(0, 6)
     .map((item: any) => ({
       name: item.client,
       value: item.requests,
@@ -179,49 +229,62 @@ export function OverviewPage({ tick, onOverview }: { tick: number; onOverview: (
     value: item.requests || 0,
   }));
 
+  const total = summary.requests || 0;
+  const success = summary.successRequests || 0;
+  const failed = summary.failedRequests || 0;
+  const disconnected = summary.disconnectedRequests || 0;
+  const successRate = total > 0 ? (success / total) * 100 : 0;
+  const unpriced = (summary.unpricedPrices ?? summary.unpricedRequests ?? 0) + (summary.usageUnknownRequests || 0);
   return (
     <>
-      <div className="period-grid" role="group" aria-label="选择用量统计周期">
-        {SCOPES.map((item) => {
-          const s = periods[item.id].summary;
-          const total = s.requests || 0;
-          const rate = total > 0 ? (s.successRequests / total) * 100 : 0;
-          const active = scope === item.id;
-          return (
-            <button type="button" key={item.id} className={`period-card${active ? ' active' : ''}`} aria-pressed={active} onClick={() => setScope(item.id)} data-period={item.id}>
-              <div className="period-card-head"><span className="period-label">{item.label}</span>{active && <span className="period-current">正在查看</span>}</div>
-              <div className="period-hint">{item.hint}</div>
-              <div className="period-main"><strong>{fmtInt(total)}</strong><span>次请求</span></div>
-              <div className="period-meta">
-                <span><i>令牌</i><b>{fmtTokens(s.totalTokens)}</b></span>
-                <span><i>估算成本</i><b>{fmtCost(s.costUsd)}</b></span>
-                <span><i>成功率</i><b className={rate >= 95 ? 'mint' : rate >= 70 ? 'amber' : 'rose'}>{total ? `${rate.toFixed(1)}%` : '—'}</b></span>
-              </div>
-            </button>
-          );
-        })}
+      <div className="ov-top">
+        <section className="card ov-usage-card">
+          <div className="ov-card-head">
+            <div className="ov-card-title"><Icon name="trend" size={15} /> 用量概览</div>
+            <div className="segmented" role="group" aria-label="选择用量统计周期">
+              {SCOPES.map((item) => <button type="button" key={item.id} className={scope === item.id ? 'active' : ''} aria-pressed={scope === item.id} onClick={() => setScope(item.id)} data-period={item.id}>{item.label}</button>)}
+            </div>
+          </div>
+          <div className="ov-metrics">
+            <UsageMetric label="请求数" value={fmtInt(total)} foot={`成功 ${fmtInt(success)}${failed ? ` · 失败 ${fmtInt(failed)}` : ''}${disconnected ? ` · 断开 ${fmtInt(disconnected)}` : ''}`} title={`${scopeLabel} ${fmtInt(total)} 次请求`} />
+            <UsageMetric label="成功率" value={total > 0 ? `${successRate.toFixed(1)}%` : '—'} foot={`失败 ${fmtInt(failed)}${disconnected ? ` · 断开 ${fmtInt(disconnected)}` : ''}`} title={`${fmtInt(success)} 次成功 / ${fmtInt(total)} 次请求`} />
+            <UsageMetric label="令牌用量" value={fmtTokens(summary.totalTokens)} foot={`入 ${fmtTokens(input)} · 出 ${fmtTokens(output)}`} title={`${fmtInt(summary.totalTokens || 0)} 个令牌：输入 ${fmtInt(input)}，输出 ${fmtInt(output)}`} />
+            <UsageMetric label="估算成本" value={fmtCost(summary.costUsd)} foot={`${fmtInt(summary.pricedRequests || 0)} 次已估算${unpriced ? ` · ${fmtInt(unpriced)} 未计价` : ''}`} title="按 models.dev 定价估算；未计价或无用量请求不计入" />
+            <UsageMetric label="平均延迟" value={summary.avgLatencyMs !== null && summary.avgLatencyMs !== undefined ? fmtDuration(summary.avgLatencyMs) : '—'} foot={`首字 ${summary.avgTtftMs !== null && summary.avgTtftMs !== undefined ? fmtDuration(summary.avgTtftMs) : '—'}`} title="成功请求平均总延迟；首字延迟仅统计成功流式请求" />
+          </div>
+          <div className="ov-trend-head">
+            <span className="ov-section-label">{scopeLabel}用量趋势</span>
+            <div className="segmented" role="tablist" aria-label="趋势图指标">
+              {(['requests', 'tokens', 'cost'] as TrendMetric[]).map((m) => <button key={m} className={trendMetric === m ? 'active' : ''} onClick={() => setTrendMetric(m)}>{m === 'requests' ? '请求次数' : m === 'tokens' ? '令牌用量' : '估算成本'}</button>)}
+            </div>
+          </div>
+          <TrendChart buckets={period.buckets} metric={trendMetric} height={178} />
+          <div className="ov-trend-foot"><span>{scopeLabel} · {scopeHint}</span><span>估算按 models.dev 定价</span></div>
+        </section>
+        <section className="card ov-balance-card">
+          <div className="ov-card-head">
+            <div className="ov-card-title"><Icon name="shield" size={15} /> 服务商余额</div>
+            <div className="ov-card-actions">
+              <button type="button" className={`btn btn-sm${quotaBusy ? ' spin' : ''}`} disabled={quotaBusy} onClick={() => void refreshQuota()}><Icon name="refresh" size={13} />刷新</button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => { location.hash = 'config'; }}>管理</button>
+            </div>
+          </div>
+          <BalanceList cards={quota?.cards || []} providers={providers} />
+        </section>
       </div>
-      <div className="overview-period-note"><span>当前统计范围：<strong>{scopeLabel}</strong></span><span>以下指标、趋势和排行均跟随所选周期；年度日历始终展示最近一年。余额与套餐请在「服务商」页面查看。</span></div>
-      <Kpis summary={summary} scopeLabel={scopeLabel} />
-      <div className="split-main section-gap">
-        <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="trend" /> {scopeLabel}用量趋势</div><div className="card-sub">{scope === 'today' ? '按小时聚合' : '按天聚合'} · 悬停曲线查看请求、令牌、成本与延迟明细</div></div><div className="segmented" role="tablist" aria-label="趋势图指标">{(['requests', 'tokens', 'cost'] as TrendMetric[]).map((m) => <button key={m} className={trendMetric === m ? 'active' : ''} onClick={() => setTrendMetric(m)}>{m === 'requests' ? '请求次数' : m === 'tokens' ? '令牌用量' : '估算成本'}</button>)}</div></div><TrendChart buckets={period.buckets} metric={trendMetric} /><div className="chart-foot"><span>区间总计 <strong>{fmtInt(summary.requests)}</strong> 次请求</span><span><strong>{fmtInt(summary.totalTokens)}</strong> 个令牌</span><span>估算 <strong>{fmtCost(summary.costUsd)}</strong></span><span>定价来源 models.dev</span></div></section>
-        <section className="card"><div className="card-header"><div><div className="card-title"><Icon name="shield" /> 服务商健康</div><div className="card-sub">最近 24 小时真实请求结果 · 不主动产生探测费用</div></div></div><HealthList providers={providers} /></section>
+      <div className="ov-section-head"><div><h2>{scopeLabel}用量明细</h2></div><span>按模型、服务商、客户端与成本拆分 · 悬停图表查看详情</span></div>
+      <div className="ov-insight-grid">
+        <section className="card ov-insight-card"><div className="ov-insight-title"><span><Icon name="trend" size={14} /> 模型调用 Top 6</span><small>{fmtInt(period.byModel?.length || 0)} 个模型</small></div><HorizontalRankChart items={modelItems} height={188} colorKey="cyan" unit="次" ariaLabel={`${scopeLabel}模型调用次数排行`} /></section>
+        <section className="card ov-insight-card"><div className="ov-insight-title"><span><Icon name="shield" size={14} /> 服务商调用 Top 6</span><small>{fmtInt(period.byProvider?.length || 0)} 个服务商</small></div><HorizontalRankChart items={providerItems} height={188} colorKey="green" unit="次" ariaLabel={`${scopeLabel}服务商调用次数排行`} /></section>
+        <section className="card ov-insight-card"><div className="ov-insight-title"><span><Icon name="requests" size={14} /> 客户端软件 Top 6</span><small>{fmtInt(period.byClient?.length || 0)} 个来源</small></div><HorizontalRankChart items={clientItems} height={188} colorKey="orange" unit="次" ariaLabel={`${scopeLabel}客户端软件调用次数排行`} /></section>
+        <section className="card ov-insight-card"><div className="ov-insight-title"><span><Icon name="tokens" size={14} /> 令牌构成</span><small>共 {fmtTokens(summary.totalTokens || tokenTotal)} 个</small></div><CategoricalDonut items={tokenItems} centerValue={fmtTokens(summary.totalTokens || tokenTotal)} centerLabel="总令牌" unit=" 个" height={180} /><div className="ov-mini-strip"><span>缓存命中 <strong>{input > 0 ? ((cacheRead / input) * 100).toFixed(1) : '0.0'}%</strong></span><span>推理 <strong>{fmtInt(summary.reasoningTokens || 0)}</strong></span><span>未缓存 <strong>{fmtInt(uncached)}</strong></span></div></section>
+        <section className="card ov-insight-card"><div className="ov-insight-title"><span><Icon name="cost" size={14} /> 估算成本构成</span><small>{fmtInt(summary.pricedRequests || 0)} 次已估算</small></div><CategoricalDonut items={costItems} centerValue={fmtCost(summary.costUsd)} centerLabel="估算总成本" unit=" 美元" height={180} /><div className="ov-mini-strip"><span>估算 <strong>{fmtCost(summary.costUsd)}</strong></span><span>未计价或无用量 <strong>{fmtInt(unpriced)}</strong> 次</span></div></section>
+        <section className="card ov-insight-card"><div className="ov-insight-title"><span><Icon name="latency" size={14} /> 响应延迟分布</span><small>总延迟分档</small></div><VerticalBarChart items={latencyItems} height={188} colorKey="blue" unit="次" ariaLabel={`${scopeLabel}响应延迟分布`} /></section>
       </div>
-      <section className="card cal-card section-gap">
-        <div className="card-header"><div><div className="card-title"><Icon name="calendar" /> 年度用量日历</div><div className="card-sub">最近一年每日调用强度 · 当天用量越多，格子颜色越深</div></div><div className="segmented" role="tablist" aria-label="日历着色指标">{(['requests', 'tokens', 'cost'] as CalendarMetric[]).map((m) => <button key={m} className={calMetric === m ? 'active' : ''} onClick={() => setCalMetric(m)}>{m === 'requests' ? '请求次数' : m === 'tokens' ? '令牌用量' : '估算成本'}</button>)}</div></div>
+      <section className="card cal-card ov-cal-card">
+        <div className="card-header"><div><div className="card-title"><Icon name="calendar" size={15} /> 年度用量日历</div><div className="card-sub">最近一年每日调用强度 · 当天用量越多，格子颜色越深</div></div><div className="segmented" role="tablist" aria-label="日历着色指标">{(['requests', 'tokens', 'cost'] as CalendarMetric[]).map((m) => <button key={m} className={calMetric === m ? 'active' : ''} onClick={() => setCalMetric(m)}>{m === 'requests' ? '请求次数' : m === 'tokens' ? '令牌用量' : '估算成本'}</button>)}</div></div>
         <CalendarHeatmap calendar={calendar} metric={calMetric} />
       </section>
-      <div className="overview-section-head section-gap"><div><h2>{scopeLabel}用量洞察</h2><div className="section-kicker">从模型、服务商、客户端、协议、结果、延迟与成本多个维度观察使用情况</div></div><span className="badge info dot">共 {fmtInt(period.byModel?.length || 0)} 个模型有记录</span></div>
-      <div className="charts-grid overview-charts">
-        <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="trend" /> 模型调用排行 · 前 8 名</div><div className="card-sub">按实际解析的上游模型归并，按请求次数排序；悬停查看令牌、成本与延迟</div></div></div><HorizontalRankChart items={modelItems} height={272} colorKey="cyan" unit="次" ariaLabel={`${scopeLabel}模型调用次数排行`} /></section>
-        <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="shield" /> 服务商调用排行</div><div className="card-sub">请求最终由哪个服务商完成；按请求次数排序，悬停查看令牌、估算成本与平均延迟</div></div></div><HorizontalRankChart items={providerItems} height={272} colorKey="green" unit="次" ariaLabel={`${scopeLabel}服务商调用次数排行`} /></section>
-        <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="tokens" /> 令牌构成</div><div className="card-sub">未缓存输入、缓存读写与输出的占比</div></div></div><CategoricalDonut items={tokenItems} centerValue={fmtTokens(summary.totalTokens || tokenTotal)} centerLabel="总令牌" unit=" 个" height={280} /><div className="stat-strip"><div><div className="s-label">缓存命中率（读取 / 输入）</div><div className="s-value">{input > 0 ? ((cacheRead / input) * 100).toFixed(1) : '0.0'}%</div></div><div><div className="s-label">推理令牌</div><div className="s-value">{fmtInt(summary.reasoningTokens || 0)}</div></div><div><div className="s-label">未缓存输入</div><div className="s-value">{fmtInt(uncached)}</div></div></div></section>
-        <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="shield" /> 请求结果构成</div><div className="card-sub">成功、失败与客户端主动断开，一眼看出稳定性；悬停查看占比</div></div></div><CategoricalDonut items={outcomeItems} centerValue={fmtInt(summary.requests)} centerLabel="总请求" unit=" 次" height={280} /></section>
-        <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="link" /> 客户端协议分布</div><div className="card-sub">请求从哪种接口进入网关；跨协议转换会在网关内部完成</div></div></div><CategoricalDonut items={protocolItems} centerValue={fmtInt(summary.requests)} centerLabel="总请求" unit=" 次" height={280} /></section>
-        <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="requests" /> 客户端软件来源</div><div className="card-sub">从请求头识别的客户端调用排行；旧日志未记录来源时归为未知</div></div></div><HorizontalRankChart items={clientItems} height={272} colorKey="orange" unit="次" ariaLabel={`${scopeLabel}客户端软件调用次数排行`} /></section>
-        <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="latency" /> 响应延迟分布</div><div className="card-sub">按请求总延迟分档 · 包含上游耗时与流式传输时间</div></div></div><VerticalBarChart items={latencyItems} height={280} colorKey="blue" unit="次" ariaLabel={`${scopeLabel}响应延迟分布`} /></section>
-        <section className="card chart-card"><div className="card-header"><div><div className="card-title"><Icon name="cost" /> 估算成本构成</div><div className="card-sub">按输入、输出与缓存读写拆解估算费用；未计价或无用量请求不计入构成</div></div></div><CategoricalDonut items={costItems} centerValue={fmtCost(summary.costUsd)} centerLabel="估算总成本" unit=" 美元" height={280} /><div className="chart-foot"><span>已估算 <strong>{fmtInt(summary.pricedRequests)}</strong> 次</span><span>定价来源 models.dev · 估算值不等于服务商账单</span></div></section>
-      </div>
     </>
   );
 }

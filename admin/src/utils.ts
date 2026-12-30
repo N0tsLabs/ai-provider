@@ -204,6 +204,44 @@ export function groupModelsByFamily<T>(models: readonly T[], getId: (model: T) =
   return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }));
 }
 
+export interface PrioritySource { priority?: number | null; providerId?: string }
+
+/** Sort sources in the same order the router tries them: highest priority first. */
+export function sortSourcesByPriority<T extends PrioritySource>(sources: readonly T[] | undefined | null): T[] {
+  return [...(sources || [])].sort((a, b) => {
+    const pa = Number(a.priority);
+    const pb = Number(b.priority);
+    const safeA = Number.isFinite(pa) ? pa : -Infinity;
+    const safeB = Number.isFinite(pb) ? pb : -Infinity;
+    return safeB - safeA || String(a.providerId || '').localeCompare(String(b.providerId || ''));
+  });
+}
+
+/** Highest provider priority for a model, or null when it has no usable source. */
+export function modelTopPriority(model: { sources?: readonly PrioritySource[] | null }): number | null {
+  const ordered = sortSourcesByPriority(model.sources);
+  const top = Number(ordered[0]?.priority);
+  return ordered.length > 0 && Number.isFinite(top) ? top : null;
+}
+
+/**
+ * Model directory ordering: models backed by a higher-priority provider come
+ * first; ties fall back to the stable model ID so results are deterministic.
+ * Unknown priority goes last.
+ */
+export function sortModelsByProviderPriority<T extends { id?: string; sources?: readonly PrioritySource[] | null }>(models: readonly T[]): T[] {
+  return [...models].sort((a, b) => {
+    const pa = modelTopPriority(a);
+    const pb = modelTopPriority(b);
+    if (pa !== pb) {
+      if (pa === null) return 1;
+      if (pb === null) return -1;
+      return pb - pa;
+    }
+    return String(a.id || '').localeCompare(String(b.id || ''), 'en', { sensitivity: 'base' });
+  });
+}
+
 const PALETTES = [
   ['#38dcb2', '#2bb7d9', '#b8ffe9'], ['#4cc9f0', '#6384f7', '#c4efff'],
   ['#f6c453', '#f59e0b', '#ffe6a6'], ['#a78bfa', '#818cf8', '#d9ceff'],

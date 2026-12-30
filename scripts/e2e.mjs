@@ -216,7 +216,7 @@ async function main() {
   const html = await request(`${gatewayUrl}/admin`);
   check(html.status === 200 && html.text.includes('AI 控制室') && html.text.includes('/admin/assets/app.js'), 'admin panel HTML is served');
   const appJs = await request(`${gatewayUrl}/admin/assets/app.js`);
-  check(appJs.status === 200 && ['年度用量日历', '请求结果构成', '响应延迟分布', '/admin/api/quota'].every((marker) => appJs.text.includes(marker)), 'panel bundle renders the localized ECharts calendar, analytics charts and quota cards');
+  check(appJs.status === 200 && ['年度用量日历', '服务商余额', '响应延迟分布', '/admin/api/quota'].every((marker) => appJs.text.includes(marker)), 'panel bundle renders the localized ECharts calendar, balance overview and analytics charts');
   const unauthorized = await request(`${gatewayUrl}/admin/api/logs`);
   check(unauthorized.status === 401, 'admin API rejects unauthenticated access');
   const authStatus = await request(`${gatewayUrl}/admin/api/auth/status`);

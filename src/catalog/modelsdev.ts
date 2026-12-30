@@ -183,8 +183,11 @@ export function normalizeModelsDev(raw: unknown, version: 'v1' | 'v2'): Record<s
       sourceVersion: version,
     };
     provider.defaultProtocol = inferDefaultProtocol(id, npm, Object.values(models).map((m) => m.apis), apiHint);
-    if (apiHint && provider.defaultProtocol === 'openai') provider.defaultBaseUrls.openai = apiHint;
     if (version === 'v2') collectProviderDefaults(provider);
+    // The provider-level `api` field is the default endpoint for whichever
+    // protocol models.dev / its SDK hint selected. This includes Anthropic-
+    // compatible providers such as MiniMax, not only OpenAI-compatible ones.
+    if (apiHint && provider.defaultProtocol) provider.defaultBaseUrls[provider.defaultProtocol] = apiHint;
     providers[id] = provider;
   }
   return providers;
@@ -320,8 +323,12 @@ export class CatalogManager extends EventEmitter {
           Object.values(provider.models || {}).map((m: CatalogModel) => m.apis || {}),
           provider.apiHint,
         );
-        if (provider.apiHint && provider.defaultProtocol === 'openai') {
-          provider.defaultBaseUrls = { ...(provider.defaultBaseUrls || {}), openai: provider.defaultBaseUrls?.openai || provider.apiHint };
+        if (provider.apiHint && provider.defaultProtocol) {
+          const protocol = provider.defaultProtocol;
+          provider.defaultBaseUrls = {
+            ...(provider.defaultBaseUrls || {}),
+            [protocol]: provider.defaultBaseUrls?.[protocol] || provider.apiHint,
+          };
         }
       }
       this.snapshot = {

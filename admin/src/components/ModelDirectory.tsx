@@ -3,7 +3,7 @@ import { api } from '../api';
 import { Icon } from '../icons';
 import { SelectField } from './SelectField';
 import { CopyButton } from './CopyButton';
-import { fmtDuration, fmtInt, fmtTokens, groupModelsByFamily, providerPalette } from '../utils';
+import { fmtDuration, fmtInt, fmtTokens, groupModelsByFamily, modelTopPriority, providerPalette, sortModelsByProviderPriority, sortSourcesByPriority } from '../utils';
 
 function SourceTag({ source, rank, primary }: { source: any; rank: number; primary: boolean }) {
   const [a, b, text] = providerPalette(source.providerId);
@@ -18,9 +18,10 @@ function SourceTag({ source, rank, primary }: { source: any; rank: number; prima
 }
 
 /**
- * Searchable catalog of every model exposed by /v1/models. Sources are shown
- * in routing order: highest priority first, remaining providers are fallback
- * candidates for the same bare model name.
+ * Searchable catalog of every model exposed by /v1/models. Models are grouped
+ * by family; inside each family the highest-priority provider's models come
+ * first. Sources are shown in routing order: highest priority first, remaining
+ * providers are fallback candidates for the same bare model name.
  */
 export function ModelDirectory({ data }: { data: any }) {
   const models: any[] = data?.models || [];
@@ -44,7 +45,8 @@ export function ModelDirectory({ data }: { data: any }) {
     });
   }, [models, query, providerFilter]);
   const active = query.trim() !== '' || providerFilter !== '';
-  const modelGroups = useMemo(() => groupModelsByFamily(filtered, (m: any) => m.id, (m: any) => m.displayName || ''), [filtered]);
+  const orderedModels = useMemo(() => sortModelsByProviderPriority(filtered), [filtered]);
+  const modelGroups = useMemo(() => groupModelsByFamily(orderedModels, (m: any) => m.id, (m: any) => m.displayName || ''), [orderedModels]);
   useEffect(() => { setCollapsedFamilies(new Set()); }, [query, providerFilter]);
   const allFamiliesCollapsed = modelGroups.length > 0 && modelGroups.every((group) => collapsedFamilies.has(group.key));
   const anyFamilyCollapsed = modelGroups.some((group) => collapsedFamilies.has(group.key));
@@ -69,7 +71,7 @@ export function ModelDirectory({ data }: { data: any }) {
       <div className="card-header">
         <div>
           <div className="card-title"><Icon name="model" /> 当前全部模型</div>
-          <div className="card-sub">模型来自所有已配置且就绪的服务商，按名称自动归入模型系列分组。右侧彩色标签标明来源服务商与优先级；同一模型有多家可用时按优先级路由并在失败时降级。</div>
+          <div className="card-sub">按模型系列分组展示；同一系列内，优先提供该模型的服务商优先级越高，模型越靠前。彩色标签按路由顺序显示来源与优先级，失败时按此顺序降级。</div>
         </div>
         <div className="model-dir-stats">
           <span className="badge info"><b>{fmtInt(models.length)}</b>&nbsp;个模型</span>
@@ -99,47 +101,55 @@ export function ModelDirectory({ data }: { data: any }) {
           <div className="model-directory-list">
             {modelGroups.map((group) => {
               const collapsed = collapsedFamilies.has(group.key);
+              const highestPriority = modelTopPriority(group.models[0] as any);
               return <section className="model-list-family" key={group.key}>
                 <div className="model-list-family-head">
                   <button type="button" className="model-family-toggle" aria-expanded={!collapsed} onClick={() => setCollapsedFamilies((previous) => { const next = new Set(previous); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })}>
                     <Icon name="chevron" size={13} /><strong>{group.label}</strong><span className="model-family-count">{fmtInt(group.models.length)} 个模型</span>
+                    {highestPriority !== null && <span className="model-family-priority" title="此系列内的模型按最高服务商优先级从高到低排列">最高优先级 <b>{highestPriority}</b></span>}
                   </button>
                 </div>
-                {!collapsed && <div className="model-list-family-rows">{group.models.map((m: any) => (
-              <article key={m.id} className={`model-directory-row${m.conflict ? ' conflict' : ''}`}>
-                <div className="model-dir-main">
-                  <div className="model-dir-id-line">
-                    <code className="model-dir-id">{m.id}</code>
-                    <CopyButton value={m.id} label={`模型名称 ${m.id}`} className="model-id-copy" />
-                    <button type="button" className="btn btn-sm model-test-btn" disabled={testingIds.has(m.id)} onClick={() => void quickTest(m.id)} title="用最小请求检查模型是否连通并测量延迟，只消耗极少 token"><Icon name="latency" size={12} />{testingIds.has(m.id) ? '测试中…' : '测试'}</button>
-                    <button type="button" className="btn btn-sm model-chat-btn" onClick={() => testModel(m.id)} title={`在对话测试中使用 ${m.id}`}><Icon name="chat" size={12} />对话测试</button>
-                    {m.isAlias && <span className="badge violet" title={`别名组：${(m.aliasTargets?.length ? m.aliasTargets : [m.aliasTarget]).join(' / ')}`}>{(m.aliasTargets?.length || 0) > 1 ? `别名组 · ${m.aliasTargets.length} 个模型` : `别名 → ${m.aliasTarget}`}</span>}
-                    {m.isProviderQualified && <span className="badge info">固定服务商</span>}
-                    {m.conflict && <span className="badge warn dot">重名 · 按优先级</span>}
-                    {m.reasoning && <span className="model-mini-badge reasoning">推理</span>}
-                    {m.toolCall && <span className="model-mini-badge tool">工具</span>}
-                  </div>
-                  <div className="model-dir-sub">
-                    {m.displayName && m.displayName !== m.id && <span>{m.displayName}</span>}
-                    {m.contextWindow && <span>{fmtTokens(m.contextWindow)} 上下文</span>}
-                    {m.sources?.length > 1 && <span>{fmtInt(m.sources.length)} 个候选服务商</span>}
-                  </div>
-                  {testResults[m.id] && <div className={`model-test-result ${testResults[m.id].ok ? 'ok' : 'fail'}`} role="status">
-                    {testResults[m.id].ok
-                      ? `连通 · ${fmtDuration(testResults[m.id].latencyMs)}${testResults[m.id].providerName ? ` · ${testResults[m.id].providerName}` : ''}`
-                      : `不通 · ${testResults[m.id].statusCode ? `HTTP ${testResults[m.id].statusCode} · ` : ''}${testResults[m.id].latencyMs ? `${fmtDuration(testResults[m.id].latencyMs)} · ` : ''}${testResults[m.id].error || '请求失败'}`}
-                  </div>}
-                </div>
-                <div className="model-dir-sources" aria-label="模型来源与路由优先级">
-                  {(m.sources || []).map((s: any, i: number) => (
-                    <span key={`${s.providerId}-${s.modelId}`} className="source-tag-wrap">
-                      {i > 0 && <span className={`source-order-arrow${m.conflict ? ' conflict' : ''}`} title="优先级递减，失败后降级">→</span>}
-                      <SourceTag source={s} rank={i + 1} primary={i === 0} />
-                    </span>
-                  ))}
-                </div>
-              </article>
-                ))}</div>}
+                {!collapsed && <div className="model-list-family-rows">{group.models.map((m: any) => {
+                  const orderedSources = sortSourcesByPriority(m.sources);
+                  const shownSources = orderedSources.slice(0, 2);
+                  const hiddenSources = orderedSources.slice(2);
+                  return <article key={m.id} className={`model-card model-directory-row${m.conflict ? ' conflict' : ''}`} data-model-id={m.id}>
+                    <div className="model-card-head">
+                      <code className="model-dir-id" title={m.id}>{m.id}</code>
+                      {(m.isAlias || m.isProviderQualified || m.conflict || m.reasoning || m.toolCall) && <div className="model-card-badges">
+                        {m.isAlias && <span className="badge violet" title={`别名组：${(m.aliasTargets?.length ? m.aliasTargets : [m.aliasTarget]).join(' / ')}`}>{(m.aliasTargets?.length || 0) > 1 ? `别名组 · ${m.aliasTargets.length} 个模型` : `别名 → ${m.aliasTarget}`}</span>}
+                        {m.isProviderQualified && <span className="badge info">固定服务商</span>}
+                        {m.conflict && <span className="badge warn dot" title="存在多个同名来源；此处按最高服务商优先级排序">重名 · 按优先级</span>}
+                        {m.reasoning && <span className="model-mini-badge reasoning">推理</span>}
+                        {m.toolCall && <span className="model-mini-badge tool">工具</span>}
+                      </div>}
+                    </div>
+                    {(m.displayName && m.displayName !== m.id || m.contextWindow || m.sources?.length > 1) && <div className="model-dir-sub">
+                      {m.displayName && m.displayName !== m.id && <span>{m.displayName}</span>}
+                      {m.contextWindow && <span>{fmtTokens(m.contextWindow)} 上下文</span>}
+                      {m.sources?.length > 1 && <span>{fmtInt(m.sources.length)} 个候选服务商</span>}
+                    </div>}
+                    {orderedSources.length > 0 && <div className="model-dir-sources" aria-label="模型来源与路由优先级">
+                      {shownSources.map((s: any, i: number) => (
+                        <span key={`${s.providerId}-${s.modelId}`} className="source-tag-wrap">
+                          {i > 0 && <span className={`source-order-arrow${m.conflict ? ' conflict' : ''}`} title="优先级递减，失败后降级">→</span>}
+                          <SourceTag source={s} rank={i + 1} primary={i === 0} />
+                        </span>
+                      ))}
+                      {hiddenSources.length > 0 && <span className="source-tag-more" title={`更多降级来源（按优先级）：${hiddenSources.map((s: any) => `${s.providerName} 优先级 ${s.priority}`).join(' / ')}`}>+{hiddenSources.length} 个降级来源</span>}
+                    </div>}
+                    {testResults[m.id] && <div className={`model-test-result ${testResults[m.id].ok ? 'ok' : 'fail'}`} role="status">
+                      {testResults[m.id].ok
+                        ? `连通 · ${fmtDuration(testResults[m.id].latencyMs)}${testResults[m.id].providerName ? ` · ${testResults[m.id].providerName}` : ''}`
+                        : `不通 · ${testResults[m.id].statusCode ? `HTTP ${testResults[m.id].statusCode} · ` : ''}${testResults[m.id].latencyMs ? `${fmtDuration(testResults[m.id].latencyMs)} · ` : ''}${testResults[m.id].error || '请求失败'}`}
+                    </div>}
+                    <div className="model-card-actions">
+                      <CopyButton value={m.id} label={`模型名称 ${m.id}`} className="model-id-copy" />
+                      <button type="button" className="btn btn-sm model-test-btn" disabled={testingIds.has(m.id)} onClick={() => void quickTest(m.id)} title="用最小请求检查模型是否连通并测量延迟，只消耗极少 token"><Icon name="latency" size={12} />{testingIds.has(m.id) ? '测试中…' : '测试'}</button>
+                      <button type="button" className="btn btn-sm model-chat-btn" onClick={() => testModel(m.id)} title={`在对话测试中使用 ${m.id}`}><Icon name="chat" size={12} />对话测试</button>
+                    </div>
+                  </article>;
+                })}</div>}
               </section>;
             })}
           </div>

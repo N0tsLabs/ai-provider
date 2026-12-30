@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ConfigManager } from '../config/config.js';
 import type { CatalogManager } from '../catalog/modelsdev.js';
 import type { GatewayService } from '../gateway.js';
-import type { RouterState, ProviderRuntime } from '../providers/router.js';
+import { BUILTIN, type RouterState, type ProviderRuntime } from '../providers/router.js';
 import type { QuotaService, QuotaCard } from '../quota/quota.js';
 import type { GatewayDatabase, StatsRow } from '../storage/database.js';
 import { probeUpstreamModels, type ProbeInput } from '../providers/probe.js';
@@ -410,14 +410,27 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): void
     return {
       status: catalog.status(),
       providers: Object.values(snapshot.providers)
-        .map((p) => ({
-          id: p.id,
-          name: p.name,
-          modelCount: Object.keys(p.models).length,
-          apiHint: p.apiHint ?? null,
-          defaultProtocol: p.defaultProtocol ?? null,
-          doc: p.doc ?? null,
-        }))
+        .map((p) => {
+          const builtin = BUILTIN[p.id];
+          const apiProtocol = p.defaultProtocol ?? builtin?.protocol ?? (p.apiHint ? 'openai' : null);
+          const apiUrl = (apiProtocol ? p.defaultBaseUrls?.[apiProtocol] : undefined)
+            || (apiProtocol ? p.apiHint : undefined)
+            || builtin?.baseUrl
+            || null;
+          return {
+            id: p.id,
+            name: p.name,
+            modelCount: Object.keys(p.models).length,
+            apiHint: p.apiHint ?? null,
+            defaultProtocol: p.defaultProtocol ?? null,
+            defaultBaseUrls: p.defaultBaseUrls ?? {},
+            // Effective endpoint/protocol used by the probe and router, including
+            // gateway built-ins for catalog providers that omit `api`.
+            apiProtocol,
+            apiUrl,
+            doc: p.doc ?? null,
+          };
+        })
         .sort((a, b) => a.name.localeCompare(b.name)),
     };
   });

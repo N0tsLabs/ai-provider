@@ -28,31 +28,67 @@ export function Combobox({ id, value, onChange, onSelect, options, placeholder, 
   const listId = useId();
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const suppressFocusOpen = useRef(false);
+  const lastOutsidePointerAt = useRef(0);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [active, setActive] = useState(0);
-  const exact = options.find((o) => o.value === value);
+  // Remember the text the user typed, even after an option is chosen: the
+  // controlled `value` becomes the selected option ID, while reopening the
+  // menu should keep showing the same search result set.
+  const [lastSearch, setLastSearch] = useState('');
   const filtered = useMemo(() => {
-    if (!editing && exact) return options;
-    const q = value.trim().toLowerCase();
+    const query = editing ? value : lastSearch;
+    const q = query.trim().toLowerCase();
     if (!q) return options;
     return options.filter((o) => `${o.value} ${o.label} ${o.hint ?? ''} ${o.keywords ?? ''}`.toLowerCase().includes(q));
-  }, [editing, exact, options, value]);
+  }, [editing, lastSearch, options, value]);
   useEffect(() => { setActive((i) => Math.min(i, Math.max(0, filtered.length - 1))); }, [filtered.length]);
   useEffect(() => {
-    function onDocMouseDown(event: MouseEvent) {
-      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    // External reset (for example switching provider mode) clears the old
+    // search. Choosing an option keeps the remembered search intact.
+    if (!value) setLastSearch('');
+  }, [value]);
+  useEffect(() => {
+    function closeOutside(event: Event) {
+      if (wrapRef.current?.contains(event.target as Node)) {
+        lastOutsidePointerAt.current = 0;
+        return;
+      }
+      lastOutsidePointerAt.current = Date.now();
+      setOpen(false);
+      setEditing(false);
     }
-    document.addEventListener('mousedown', onDocMouseDown);
-    return () => document.removeEventListener('mousedown', onDocMouseDown);
+    // Capture phase ensures nested handlers that stop propagation cannot trap
+    // the menu open. Listen to both pointer and mouse for older browsers.
+    document.addEventListener('pointerdown', closeOutside, true);
+    document.addEventListener('mousedown', closeOutside, true);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true);
+      document.removeEventListener('mousedown', closeOutside, true);
+    };
   }, []);
   function choose(option: ComboOption) {
     onChange(option.value);
     onSelect?.(option);
     setEditing(false);
     setOpen(false);
-    // Keep focus in the same input — selecting should not bounce the caret out.
-    inputRef.current?.focus();
+    // Keep keyboard/mouse selection flow consistent without firing onFocus and
+    // immediately reopening a menu we just closed.
+    if (document.activeElement !== inputRef.current) {
+      suppressFocusOpen.current = true;
+      inputRef.current?.focus();
+    }
+  }
+  function toggleMenu() {
+    if (readOnly || disabled) return;
+    if (open) { setOpen(false); setEditing(false); return; }
+    setEditing(false);
+    setOpen(true);
+    if (document.activeElement !== inputRef.current) {
+      suppressFocusOpen.current = true;
+      inputRef.current?.focus();
+    }
   }
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (readOnly || disabled) return;
@@ -89,14 +125,39 @@ export function Combobox({ id, value, onChange, onSelect, options, placeholder, 
           readOnly={readOnly}
           disabled={disabled}
           placeholder={placeholder}
-          onFocus={() => { if (!readOnly && !disabled) { setEditing(false); setOpen(true); } }}
-          onClick={() => { if (!readOnly && !disabled) { setEditing(false); setOpen(true); } }}
-          onChange={(event) => { onChange(event.target.value); setEditing(true); setOpen(true); setActive(0); }}
+          onFocus={() => {
+            if (readOnly || disabled) return;
+            if (suppressFocusOpen.current) { suppressFocusOpen.current = false; return; }
+            // A click on a surrounding <label> can programmatically focus the
+            // input right after pointerdown outside. It should dismiss the
+            // menu, not reopen it.
+            if (Date.now() - lastOutsidePointerAt.current < 200) return;
+            setEditing(false); setOpen(true);
+          }}
+          onClick={() => { if (!readOnly && !disabled && Date.now() - lastOutsidePointerAt.current >= 200) { setEditing(false); setOpen(true); } }}
+          onBlur={(event) => {
+            if (!event.currentTarget.parentElement?.parentElement?.contains(event.relatedTarget as Node | null)) {
+              setOpen(false);
+              setEditing(false);
+            }
+          }}
+          onChange={(event) => {
+            const next = event.target.value;
+            onChange(next);
+            setLastSearch(next);
+            setEditing(true);
+            setOpen(true);
+            setActive(0);
+          }}
           onKeyDown={onKeyDown}
         />
         {loading
           ? <span className="combobox-spinner" aria-label="加载中" />
-          : <Icon name="chevron" size={15} className="combobox-chevron" />}
+          : <span
+              className={`combobox-chevron-btn${open ? ' open' : ''}`}
+              aria-hidden="true"
+              onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); toggleMenu(); }}
+            ><Icon name="chevron" size={15} /></span>}
       </div>
       {open && !readOnly && !disabled && (
         <div className="combobox-menu" role="listbox" id={listId}>

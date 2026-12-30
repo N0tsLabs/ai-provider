@@ -4,11 +4,13 @@ import { api } from '../api';
 import { Combobox } from './Combobox';
 import { SelectField } from './SelectField';
 import { Icon } from '../icons';
+import { CopyButton } from './CopyButton';
 import { clone, fmtInt, groupModelsByFamily, isPlainObject, updateVisibleSelection } from '../utils';
 import { useToast } from './Toast';
 
 type Mode = 'known' | 'custom';
 interface TestedModel { id: string; name: string; known?: boolean }
+const PROTOCOL_LABELS: Record<string, string> = { openai: 'OpenAI 兼容', anthropic: 'Anthropic 兼容', 'openai-responses': 'OpenAI 响应', auto: '自动识别' };
 
 /**
  * Deliberately small Add Provider dialog. Two choices only:
@@ -37,6 +39,16 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
   const existingKey = initial ? (initial.api_key ?? initial.credentials?.api_key ?? initial.overrides?.api_key ?? '') : '';
   const keyPlaceholder = isEdit && existingKey ? '已保存密钥 · 留空保持不变（可直接测试连接）' : mode === 'custom' ? '填上游 API 密钥（本地无鉴权可留空）' : '填写 API 密钥';
   const availableProviders = useMemo(() => catalog.map((p) => ({ value: p.id, label: p.name || p.id, hint: p.id !== p.name ? p.id : undefined })), [catalog]);
+  const selectedCatalogProvider = useMemo(() => catalog.find((p) => p.id === providerId), [catalog, providerId]);
+  const catalogProtocol = selectedCatalogProvider?.apiProtocol
+    || selectedCatalogProvider?.defaultProtocol
+    || (selectedCatalogProvider?.apiHint ? 'openai' : undefined);
+  const savedKnownBaseUrl = isEdit && mode === 'known' ? (initial?.overrides?.base_url || initial?.base_url || null) : null;
+  const savedKnownProtocol = isEdit && mode === 'known' ? (initial?.overrides?.protocol || initial?.protocol || catalogProtocol) : catalogProtocol;
+  const knownProtocol = savedKnownProtocol || catalogProtocol;
+  const selectedApiAddress = mode === 'known'
+    ? savedKnownBaseUrl || selectedCatalogProvider?.apiUrl || (catalogProtocol ? (selectedCatalogProvider?.defaultBaseUrls?.[catalogProtocol] || selectedCatalogProvider?.apiHint) : null) || null
+    : null;
   const probedModels = useMemo(() => { const q = modelSearch.trim().toLowerCase(); return (tested || []).filter((m) => !q || `${m.id} ${m.name}`.toLowerCase().includes(q)); }, [tested, modelSearch]);
   const modelGroups = useMemo(() => groupModelsByFamily(probedModels, (m) => m.id, (m) => m.name), [probedModels]);
   useEffect(() => { setCollapsedGroups(new Set()); }, [modelSearch]);
@@ -175,6 +187,12 @@ export function ProviderDialog({ initial, catalog, onClose, onSaved }: { initial
              {mode === 'known' ? <>
               <div className="form-field"><label htmlFor="addProviderSelect">选择服务商 <span className="muted" style={{ fontWeight: 400 }}>· 已加载 {fmtInt(availableProviders.length)} 个，可直接输入名称或 ID 搜索</span></label>
                 {isEdit ? <input className="input" value={initial.name && initial.name !== initial.id ? `${initial.name}（${initial.id}）` : initial.id} readOnly /> : <Combobox id="addProviderSelect" value={providerId} onChange={(v) => { setProviderId(v); invalidate(); }} options={availableProviders} placeholder="搜索全部服务商，例如 Groq、Mistral、DeepSeek、OpenAI…" />}
+                {mode === 'known' && <div className={`provider-api-preview${selectedApiAddress ? '' : ' missing'}`}>
+                  <span className="provider-api-label">API 地址</span>
+                  {knownProtocol && <span className="provider-api-protocol">{PROTOCOL_LABELS[knownProtocol] || knownProtocol}</span>}
+                  <code title={selectedApiAddress || ''}>{selectedApiAddress || (providerId ? '选中服务商未提供默认 API 地址' : '选择服务商后显示默认 API 地址')}</code>
+                  {selectedApiAddress && <CopyButton value={selectedApiAddress} label="服务商 API 地址" className="provider-api-copy" />}
+                </div>}
               </div>
                <div className="form-field"><label htmlFor="addProviderKey">API 密钥</label><div className="secret-input-wrap"><input id="addProviderKey" className="input" type="password" autoComplete="new-password" value={apiKey} onChange={(e) => { setApiKey(e.target.value); invalidate(); }} placeholder={keyPlaceholder} /><button type="button" className="icon-btn" onClick={() => { const el = document.getElementById('addProviderKey') as HTMLInputElement; if (el) el.type = el.type === 'password' ? 'text' : 'password'; }}>◉</button></div></div>
             </> : <>
